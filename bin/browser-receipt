@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+import argparse
+from collections import Counter, defaultdict
+import fileinput
+import json
+import re
+import uuid
+
+
+MARKER = "browser-receipt/v1"
+CHOICES = {
+    "intent": ("read", "act"),
+    "route": ("public", "shared", "isolated", "preview", "desktop", "mixed", "not-run", "unknown"),
+    "outcome": ("complete", "partial", "blocked", "unknown"),
+    "blocker": ("none", "setup", "service", "interaction", "auth", "challenge", "access", "rate-limit", "network", "site", "policy", "unknown"),
+    "recovery": ("agent", "human", "unresolved", "not-needed", "unknown"),
+    "cleanup": ("verified", "failed", "not-applicable", "unknown"),
+}
+FIELDS = ("id", "scope", "site", "action", *CHOICES, "retries", "challenges")
+LABEL = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
+ID = re.compile(r"[0-9a-f]{32}")
+COUNT = re.compile(r"0|[1-9][0-9]*|unknown")
+SCOPE = re.compile(r"bt-[0-9a-f]{32}")
+RECORD = re.compile(rf"(?<![\w/-]){re.escape(MARKER)} id=[^\r\n\"\\]*")
+ROUTE = re.compile(r"browser-route/v1 id=(bt-[0-9a-f]{32}) route=shared")
+CLEANUP = re.compile(r"browser-cleanup/v1 id=(bt-[0-9a-f]{32}) cleanup=(verified|failed)")
+TASK = re.compile(r"(?:[\w./-]+/)?browser-task +(start|once|finish)(?: +(.*))?")
+
+
+def checked(pattern, value, message):
+    if not pattern.fullmatch(value):
+        raise argparse.ArgumentTypeError(message)
+    return value
+
+
+def label(value):
+    return checked(LABEL, value, "use a short lowercase alias, not a URL or account name")
+
+
+def count(value):
+    return checked(COUNT, value, "use a non-negative integer or unknown")
+
+
+def decode(line):
+    pairs = [token.split("=", 1) for token in line.split()[1:]]
+    if any(len(pair) != 2 for pair in pairs) or tuple(pair[0] for pair in pairs) != FIELDS:
+        return None
+    row = dict(pairs)
+    if not ID.fullmatch(row["id"]) or not all(LABEL.fullmatch(row[key]) for key in ("site", "action")):
+        return None
+    if row["scope"] != "none" and not SCOPE.fullmatch(row["scope"]):
+        return None
+    if any(row[key] not in choices for key, choices in CHOICES.items()):
+        return None
+    if not all(COUNT.fullmatch(row[key]) for key in ("retries", "challenges")):
+        return None
+    return row
+
+
+def object_json(line):
+    try:
+        value = json.loads(line)
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def blocks(content):
+    return (block for block in content if isinstance(block, dict)) if isinstance(content, list) else ()
+
+
+def output_text(content):
+    if isinstance(content, str):
+        return content
+    return "\n".join(block["text"] for block in blocks(content)
+                     if block.get("type") == "text" and isinstance(block.get("text"), str))
+
+
+def shell_events(event):
+    message = event.get("message")
+    if isinstance(message, dict):
+        role, content = message.get("role"), message.get("content")
+        if role == "assistant":
+            for block in blocks(content):
+                if (block.get("type"), block.get("name")) in (("toolCall", "bash"), ("tool_use", "Bash")):
+                    yield block.get("id"), block.get("arguments", block.get("input")), None
+        elif role == "toolResult" and message.get("toolName") == "bash":
+            yield message.get("toolCallId"), None, output_text(content)
+        elif role == "user":
+            for block in blocks(content):
+                if block.get("type") == "tool_result":
+                    yield block.get("tool_use_id"), None, output_text(block.get("content"))
+    elif event.get("type") == "response_item" and isinstance(payload := event.get("payload"), dict):
+        if payload.get("type") == "function_call" and payload.get("name") in ("exec_command", "shell_command"):
+            args = object_json(payload.get("arguments"))
+            yield payload.get("call_id"), {"command": args.get("command", args.get("cmd"))}, None
+        elif payload.get("type") == "function_call_output":
+            yield payload.get("call_id"), None, output_text(payload.get("output"))
+
+
+def task_result(call, output, shared, cleanup):
+    action, args = call
+    lines = output.splitlines()
+    scope = args if action == "finish" else None
+    if action in ("start", "once"):
+        attached = next((match[1] for line in lines if (match := ROUTE.fullmatch(line))), None)
+        if attached:
+            shared.add(attached)
+            scope = attached
+    for line in reversed(lines):
+        if (match := CLEANUP.fullmatch(line)) and match[1] == scope:
+            cleanup[scope].add(match[2])
+            break
+
+
+def report(paths):
+    rows = {}
+    shared = set()
+    cleanup = defaultdict(set)
+    calls = {}
+    malformed = 0
+    with fileinput.input(paths, encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            if lines.isfirstline():
+                calls.clear()
+            if line.lstrip().startswith("{"):
+                for call_id, arguments, output in shell_events(object_json(line)):
+                    if not isinstance(call_id, str):
+                        continue
+                    if isinstance(arguments, dict) and isinstance(command := arguments.get("command"), str):
+                        if match := TASK.fullmatch(command.strip()):
+                            calls[call_id] = match.groups()
+                    elif output is not None and (call := calls.pop(call_id, None)):
+                        task_result(call, output, shared, cleanup)
+            for match in RECORD.finditer(line):
+                row = decode(match.group())
+                if row is None:
+                    malformed += 1
+                    continue
+                rows.setdefault(row["id"], row)
+    keys = ("site", "action", *CHOICES, "retries", "challenges")
+    counts = Counter()
+    for row in rows.values():
+        scope = row["scope"]
+        if scope in shared:
+            row["route"] = "shared"
+        if cleanup[scope]:
+            row["cleanup"] = "verified" if "verified" in cleanup[scope] else "failed"
+        counts[tuple(row[key] for key in keys)] += 1
+    print(json.dumps({
+        "coverage": "recorded-only", "receipts": len(rows), "malformed": malformed,
+        "shared_scopes_without_receipts": len(shared - {row["scope"] for row in rows.values()}),
+        "groups": [{**dict(zip(keys, group)), "count": n} for group, n in sorted(counts.items())],
+    }, indent=2))
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Record browser-task observations without URLs or page data.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    record = commands.add_parser("record", help="Print one receipt; use unknown when evidence is missing")
+    record.add_argument("--site", required=True, type=label, help="non-sensitive alias, e.g. retailer-a")
+    record.add_argument("--action", required=True, type=label, help="action alias, e.g. verify-stock")
+    routes = record.add_mutually_exclusive_group(required=True)
+    routes.add_argument("--scope", type=lambda value: checked(SCOPE, value, "expected a browser-task ID"))
+    routes.add_argument("--route", choices=CHOICES["route"], default="unknown")
+    for key in ("intent", "outcome", "blocker", "recovery"):
+        record.add_argument(f"--{key}", choices=CHOICES[key], required=key in ("intent", "outcome"), default="unknown")
+    for key in ("retries", "challenges"):
+        record.add_argument(f"--{key}", type=count, default="unknown")
+    summary = commands.add_parser("report", help="Summarize recorded receipts, deduplicating transcript copies")
+    summary.add_argument("paths", nargs="+", help="text or JSONL transcripts; - reads stdin")
+    args = parser.parse_args()
+    if args.command == "report":
+        try:
+            report(args.paths)
+        except OSError as error:
+            parser.error(str(error))
+        return
+    row = vars(args)
+    row["id"] = uuid.uuid4().hex
+    row["scope"] = args.scope or "none"
+    row["cleanup"] = "not-applicable" if args.route in ("public", "not-run") else "unknown"
+    print(MARKER, *(f"{key}={row[key]}" for key in FIELDS))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,384 @@
+#!/usr/bin/env node
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdir, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+const idPattern = /^bt-[a-f0-9]{32}$/;
+const targetPattern = /^[A-Fa-f0-9]{32}$/;
+const config = join(homedir(), '.agent-browser', 'config.json');
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('AGENT_BROWSER_')));
+const tripwire = 2000;
+let signal;
+let command;
+for (const name of ['SIGINT', 'SIGTERM']) {
+  process.on(name, () => {
+    signal ??= name;
+    if (command && !command.killed) command.kill(name);
+  });
+}
+
+function guard() {
+  if (signal) throw new Error('interrupted');
+}
+
+const validEndpoint = (port, url) => typeof url === 'string' &&
+  new RegExp(`^ws://127\\.0\\.0\\.1:${port}/devtools/browser/[a-f0-9-]+$`).test(url);
+
+async function generation(port) {
+  const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+    signal: AbortSignal.timeout(tripwire), redirect: 'error',
+  });
+  if (!response.ok) throw new Error('shared browser CDP not ready');
+  const { webSocketDebuggerUrl: url } = await response.json();
+  if (!validEndpoint(port, url)) throw new Error('unexpected local CDP endpoint');
+  return url;
+}
+
+async function cdp(url, action) {
+  const socket = new WebSocket(url);
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true });
+    socket.addEventListener('error', () => reject(new Error('CDP connection failed')), { once: true });
+    socket.addEventListener('close', () => reject(new Error('CDP connection closed')), { once: true });
+    setTimeout(() => {
+      if (socket.readyState === WebSocket.CONNECTING) {
+        socket.close();
+        reject(new Error('CDP connection timed out'));
+      }
+    }, tripwire).unref();
+  });
+  let serial = 0;
+  const send = (method, params) => new Promise((resolve, reject) => {
+    const id = ++serial;
+    const settle = (error, result) => {
+      clearTimeout(timer);
+      socket.removeEventListener('message', message);
+      socket.removeEventListener('close', closed);
+      if (error) reject(error);
+      else resolve(result);
+    };
+    const closed = () => settle(new Error(`CDP disconnected during ${method}`));
+    const message = (event) => {
+      const reply = JSON.parse(event.data);
+      if (reply.id !== id) return;
+      if (reply.error) settle(new Error(`CDP rejected ${method}`));
+      else settle(null, reply.result);
+    };
+    const timer = setTimeout(() => settle(new Error(`CDP timed out during ${method}`)), tripwire);
+    socket.addEventListener('message', message);
+    socket.addEventListener('close', closed);
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  try {
+    return await action(send, socket);
+  } finally {
+    socket.close();
+  }
+}
+
+function browser(state, args, { json = false, cleanup = false } = {}) {
+  if (!cleanup) guard();
+  return new Promise((resolve, reject) => {
+    const child = spawn('agent-browser', ['--config', config, '--cdp', state.url,
+      '--session', state.id, ...(json ? ['--json'] : []), ...args], {
+      env, stdio: json ? ['ignore', 'pipe', 'inherit'] : 'inherit',
+    });
+    if (!cleanup) command = child;
+    let output = '';
+    if (json) child.stdout.setEncoding('utf8').on('data', (data) => { output += data; });
+    child.once('error', () => reject(new Error('could not run stock agent-browser')));
+    child.once('close', (code) => {
+      if (command === child) command = undefined;
+      if (!json) resolve(code ?? 1);
+      else {
+        try {
+          const reply = JSON.parse(output);
+          if (code !== 0 || reply.success !== true) throw new Error();
+          resolve(reply.data);
+        } catch {
+          reject(new Error(`agent-browser did not confirm ${args.at(-2) ?? args[0]}`));
+        }
+      }
+    });
+  });
+}
+
+function directory() {
+  if (!process.env.XDG_RUNTIME_DIR) throw new Error('XDG_RUNTIME_DIR is required');
+  return join(process.env.XDG_RUNTIME_DIR, 'browser-task');
+}
+
+const stateFile = (id) => join(directory(), `${id}.json`);
+
+async function save(state) {
+  const pending = `${stateFile(state.id)}.${randomUUID()}`;
+  await writeFile(pending, JSON.stringify(state), { mode: 0o600, flag: 'wx' });
+  try {
+    await rename(pending, stateFile(state.id));
+  } finally {
+    await rm(pending, { force: true });
+  }
+}
+
+async function read(id) {
+  if (!idPattern.test(id)) throw new Error('expected a browser-task ID');
+  const state = JSON.parse(await readFile(stateFile(id), 'utf8'));
+  if (state.id !== id || !validPort(state.port) || !validEndpoint(state.port, state.url) ||
+    typeof state.creating !== 'boolean' || !Array.isArray(state.targets) || !state.targets.every((target) => typeof target === 'string' && targetPattern.test(target))) {
+    throw new Error('invalid browser-task ownership record');
+  }
+  return state;
+}
+
+function validPort(port) {
+  return Number.isInteger(port) && port > 0 && port <= 65535;
+}
+
+async function owned(state, send) {
+  const { targetInfos } = await send('Target.getTargets');
+  const known = new Set(state.targets);
+  for (let size = -1; size !== known.size;) {
+    size = known.size;
+    for (const { type, targetId, openerId } of targetInfos) {
+      if (type === 'page' && known.has(openerId)) known.add(targetId);
+    }
+  }
+  if (known.size !== state.targets.length) {
+    state.targets = [...known];
+    await save(state);
+  }
+  return targetInfos.filter(({ type, targetId }) => type === 'page' && known.has(targetId));
+}
+
+async function createTab(state, send, socket) {
+  if (state.creating) throw new Error('previous tab creation is unresolved for this task');
+  await save({ ...state, creating: true });
+  state.creating = true;
+  const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+  if (typeof targetId !== 'string' || !targetPattern.test(targetId)) throw new Error('CDP did not identify the new tab');
+  try {
+    await save({ ...state, targets: [...state.targets, targetId], creating: false });
+  } catch (error) {
+    try {
+      await send('Target.setDiscoverTargets', { discover: true });
+      await closeTab(targetId, send, socket);
+      state.creating = false;
+      await save(state);
+    } catch (rollback) {
+      console.error(`Could not settle the ownership record for ${targetId}: ${rollback.message}`);
+    }
+    throw error;
+  }
+  state.targets.push(targetId);
+  state.creating = false;
+  return targetId;
+}
+
+async function start(state) {
+  try {
+    const targetId = await cdp(state.url, (send, socket) => createTab(state, send, socket));
+    // Switch before enabling strict pinning so the CLI does not allocate a second tab.
+    const bound = await browser(state, ['--no-pin-tab', 'tab', targetId], { json: true });
+    if (bound.targetId !== targetId) throw new Error('CLI bound to a different tab');
+    console.error(`browser-route/v1 id=${state.id} route=shared`);
+    return state;
+  } catch (error) {
+    await finish(state);
+    throw error;
+  }
+}
+
+async function closeTab(targetId, send, socket) {
+  let onMessage;
+  let timer;
+  const destroyed = new Promise((resolve) => {
+    onMessage = ({ data }) => {
+      const event = JSON.parse(data);
+      if (event.method === 'Target.targetDestroyed' && event.params.targetId === targetId) resolve(true);
+    };
+    socket.addEventListener('message', onMessage);
+    timer = setTimeout(() => resolve(false), tripwire);
+  });
+  try {
+    // Chrome can acknowledge closeTarget before the page is gone.
+    await send('Target.closeTarget', { targetId });
+    if (!await destroyed) throw new Error('target destruction was not confirmed');
+  } catch (error) {
+    const { targetInfos } = await send('Target.getTargets');
+    if (targetInfos.some((target) => target.targetId === targetId)) throw error;
+  } finally {
+    socket.removeEventListener('message', onMessage);
+    clearTimeout(timer);
+  }
+}
+
+async function finish(state) {
+  try {
+    if (await generation(state.port) === state.url) {
+      await cdp(state.url, async (send, socket) => {
+        await send('Target.setDiscoverTargets', { discover: true });
+        const targets = await owned(state, send);
+        for (const { targetId } of targets.reverse()) await closeTab(targetId, send, socket);
+        if ((await owned(state, send)).length) throw new Error('owned pages are still open');
+        if (state.creating) throw new Error('tab creation was not confirmed on this browser instance');
+      });
+    }
+    await browser(state, ['close'], { json: true, cleanup: true });
+    await rm(stateFile(state.id), { force: true });
+    console.error(`browser-cleanup/v1 id=${state.id} cleanup=verified`);
+    return 0;
+  } catch (error) {
+    console.error(`browser-cleanup/v1 id=${state.id} cleanup=failed`);
+    console.error(`Browser cleanup was not verified: ${error.message}. Keep the task ID and retry finish.`);
+    return 1;
+  }
+}
+
+const outsideScope = new Set(['batch', 'chat', 'close', 'connect', 'dashboard', 'doctor', 'exit', 'flow',
+  'install', 'mcp', 'plugin', 'quit', 'session', 'tab', 'upgrade', 'window']);
+const scopeFlag = /^(?:--(?:all|auto-connect|cdp(?:-headers)?|config|engine|namespace|new-tab|no-auto-connect|no-pin-tab|pin-tab|profile|provider|relaunch|restore(?:-[\w-]+)?|session(?:-name)?|state)|-p)(?:=|$)/;
+
+function validate(args) {
+  const [command, selector, flag, value] = args;
+  const waitState = command === 'wait' && selector && !selector.startsWith('-') && flag === '--state' &&
+    ['visible', 'hidden', 'attached', 'detached'].includes(value);
+  if (!command || command.startsWith('-') || outsideScope.has(command) ||
+    args.some((arg, i) => scopeFlag.test(arg) && !(i === 2 && waitState))) {
+    throw new Error('use a page command; use browser-task for tab and session operations');
+  }
+}
+
+async function run(state, args) {
+  validate(args);
+  if (await generation(state.port) !== state.url) throw new Error('shared browser restarted; finish this task and start a new one');
+  if (!(await browser(state, ['session', 'info'], { json: true })).active) {
+    throw new Error('CLI session ended; select an owned tab or finish the task');
+  }
+  try {
+    return await browser(state, ['--pin-tab', ...args]);
+  } finally {
+    try {
+      await cdp(state.url, (send) => owned(state, send));
+    } catch {
+      console.error(`Could not verify tab ownership during ${state.id}; finish will check again.`);
+    }
+  }
+}
+
+const help = `Usage: browser-task start             Print a new shared-browser task ID
+       browser-task do ID COMMAND...  Run one stock page command in that task
+       browser-task tabs ID           List owned target IDs only
+       browser-task tab ID TARGET     Switch to an owned target ID
+       browser-task new ID            Open and select another owned tab
+       browser-task finish ID         Close owned tabs and disconnect
+       browser-task once COMMAND...   Run one command and clean up even on failure
+       browser-task pending           List unfinished task IDs without closing anything`;
+
+async function locked(id, operation) {
+  guard();
+  const path = `${stateFile(id)}.lock`;
+  const lock = await open(path, 'a', 0o600);
+  try {
+    // flock locks the inherited open file description, which this process keeps open.
+    await new Promise((resolve, reject) => {
+      const child = spawn('flock', ['--nonblock', '--conflict-exit-code', '75', '3'], {
+        stdio: ['ignore', 'ignore', 'inherit', lock.fd],
+      });
+      child.once('error', () => reject(new Error('could not run flock')));
+      child.once('close', (code) => {
+        if (code === 0) resolve();
+        else reject(new Error(code === 75 ? 'another command is running for this task' : 'could not lock task'));
+      });
+    });
+    try {
+      guard();
+      return await operation();
+    } finally {
+      try {
+        await readFile(stateFile(id));
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        await rm(path, { force: true });
+      }
+    }
+  } finally {
+    await lock.close();
+  }
+}
+
+async function newTask(commandArgs) {
+  if (commandArgs) validate(commandArgs);
+  const input = JSON.parse(await readFile(config, 'utf8')).cdp;
+  const port = /^[1-9][0-9]*$/.test(String(input)) ? Number(input) : 0;
+  if (!validPort(port)) throw new Error('expected a local CDP port in the shared browser config');
+  const url = await generation(port);
+  await mkdir(directory(), { mode: 0o700, recursive: true });
+  const state = { id: `bt-${randomUUID().replaceAll('-', '')}`, port, url, targets: [], creating: false };
+  return locked(state.id, async () => {
+    await start(state);
+    if (!commandArgs) {
+      if (signal) return await finish(state);
+      console.log(state.id);
+      return 0;
+    }
+    let status;
+    let cleanup;
+    try {
+      status = await run(state, commandArgs);
+    } finally {
+      cleanup = await finish(state);
+    }
+    return status || cleanup;
+  });
+}
+
+async function main([action, id, ...args]) {
+  if (action === '--help' || action === undefined) {
+    console.log(help);
+    return 0;
+  }
+  if (action === 'start' && id === undefined) return await newTask();
+  if (action === 'once') return await newTask(id === undefined ? [] : [id, ...args]);
+  if (action === 'pending' && id === undefined) {
+    for (const name of await readdir(directory()).catch((error) => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    })) {
+      if (name.endsWith('.json') && idPattern.test(name.slice(0, -5))) console.log(name.slice(0, -5));
+    }
+    return 0;
+  }
+  if (!idPattern.test(id ?? '')) throw new Error('expected a browser-task ID');
+  return locked(id, async () => runTask(await read(id), action, args));
+}
+
+async function runTask(state, action, args) {
+  if (action === 'do') return await run(state, args);
+  if (action === 'finish' && args.length === 0) return await finish(state);
+  if (action === 'tabs' && args.length === 0) {
+    const tabs = await cdp(state.url, (send) => owned(state, send));
+    for (const { targetId } of tabs) console.log(targetId);
+    return 0;
+  }
+  if ((action === 'new' && args.length === 0) || (action === 'tab' && args.length === 1)) {
+    const target = await cdp(state.url, async (send, socket) => {
+      if (action === 'new') return await createTab(state, send, socket);
+      if (!(await owned(state, send)).some(({ targetId }) => targetId === args[0])) throw new Error('target is not owned by this task');
+      return args[0];
+    });
+    const bound = await browser(state, ['--no-pin-tab', 'tab', target], { json: true });
+    if (bound.targetId !== target) throw new Error('CLI bound to a different tab');
+    return 0;
+  }
+  throw new Error(help);
+}
+
+try {
+  const code = await main(process.argv.slice(2));
+  process.exitCode = signal === 'SIGINT' ? 130 : signal === 'SIGTERM' ? 143 : code;
+} catch (error) {
+  console.error(`browser-task: ${error.message}`);
+  process.exitCode = signal === 'SIGINT' ? 130 : signal === 'SIGTERM' ? 143 : 1;
+}
