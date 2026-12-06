@@ -25,7 +25,7 @@ Write a short context file with:
 
 - The requested outcome and behavior that must remain.
 - Non-goals, unrelated changes, and accepted decisions with relevant receipts.
-- The baseline and any `--path` scope.
+- The baseline, any `--path` scope, and key affected consumer paths (reviewers use `read_file` with a repository file manifest rather than shell grep).
 - Gates passed, failed, or unavailable, plus known limitations.
 
 Keep the context file outside the worktree. Exclude secrets and unrelated content.
@@ -50,15 +50,13 @@ changes separately. Do not start a duplicate while one is in flight.
 "$HOME/.local/bin/checkpoint-review" \
   --repo /absolute/path/to/worktree \
   --base BASELINE \
-  --context /absolute/path/to/task.md \
-  --review correctness EFFORT \
-  --review simplification EFFORT
+  --context /absolute/path/to/task.md
 ```
 
-Choose effort for scope, novelty, and risk. Add `--review test-reduction EFFORT`
-when the delta changes tests. Keep correctness and simplification separate.
-Use other focuses only for a concrete risk or requirement; see
-`checkpoint-review --help`.
+`correctness` and `simplification` run by default. Add
+`--review test-reduction` when the delta changes tests. Use other focuses
+(`security`, `api-compat`, `concurrency`) only for a concrete risk or
+requirement; see `checkpoint-review --help`.
 
 Use background execution only when the host resumes the agent on completion or
 can wait on the job. In Pi, use `bg_start` with title `Checkpoint review: <repo>`,

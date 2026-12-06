@@ -3,13 +3,14 @@ set -Eeuo pipefail
 
 if [[ ${CHECKPOINT_REVIEW_TEST_MOCK:-} == 1 ]]; then
   case "${0##*/}" in
-    fd | fdfind | rg) exit 0 ;;
-    pi)
+    agy)
       printf '%s\0' "$@" >"$CHECKPOINT_REVIEW_TEST_OUTPUT/args.$$.bin"
+      printf 'GEMINI_HOME=%s\nSSH_CONNECTION=%s\n' "${GEMINI_HOME:-}" "${SSH_CONNECTION:-}" \
+        >"$CHECKPOINT_REVIEW_TEST_OUTPUT/env.$$.txt"
       effort=''
       previous=''
       for arg in "$@"; do
-        [[ $previous != --thinking ]] || effort="$arg"
+        [[ $previous != --effort ]] || effort="$arg"
         previous="$arg"
       done
       case "${CHECKPOINT_REVIEW_TEST_MODE:-success}" in
@@ -30,7 +31,7 @@ if [[ ${CHECKPOINT_REVIEW_TEST_MOCK:-} == 1 ]]; then
           printf 'reviewer mutation %s\n' "$$" >>"$CHECKPOINT_REVIEW_TEST_REPO/unrelated.txt"
           ;;
       esac
-      printf 'Mock Pi completed: %s\n' "$effort"
+      printf 'Mock agy completed: %s\n' "$effort"
       exit
       ;;
   esac
@@ -57,9 +58,7 @@ output_dir="$temp_root/output"
 tmp_dir="$temp_root/tmp"
 context="$temp_root/context.md"
 mkdir -p "$repo" "$bin_dir" "$output_dir" "$tmp_dir"
-for name in pi fd fdfind rg; do
-  ln -s -- "$root/scripts/test-checkpoint-review" "$bin_dir/$name"
-done
+ln -s -- "$root/scripts/test-checkpoint-review" "$bin_dir/agy"
 
 git -C "$repo" init --quiet
 git -C "$repo" config user.email test@example.com
@@ -76,8 +75,7 @@ base_env=(
   CHECKPOINT_REVIEW_TEST_REPO="$repo"
   CHECKPOINT_REVIEW_TEST_READY="$temp_root/ready" CHECKPOINT_REVIEW_TEST_RELEASE="$temp_root/release"
 )
-required_reviews=(--review correctness high --review simplification medium)
-review_args=(--repo "$repo" --base HEAD --context "$context" "${required_reviews[@]}")
+review_args=(--repo "$repo" --base HEAD --context "$context")
 cd "$temp_root"
 
 clear_output() { find "$output_dir" -mindepth 1 -delete; }
@@ -96,13 +94,20 @@ assert_invocation_count() {
   local files=("$output_dir"/args.*.bin)
   [[ ${#files[@]} == "$1" ]]
 }
-assert_arg_pair() {
-  local file="$1" name="$2" value="$3" previous='' arg
+get_arg_value() {
+  local file="$1" name="$2" previous='' arg
   while IFS= read -r -d '' arg; do
-    if [[ $previous == "$name" && $arg == "$value" ]]; then return 0; fi
+    if [[ $previous == "$name" ]]; then
+      printf '%s\n' "$arg"
+      return 0
+    fi
     previous="$arg"
   done <"$file"
   return 1
+}
+assert_arg_pair() {
+  local actual
+  actual="$(get_arg_value "$1" "$2")" && [[ $actual == "$3" ]]
 }
 summary_path() {
   local line
@@ -117,10 +122,10 @@ summary_path() {
 shopt -s nullglob
 
 expect_status 0 "$review_script" --help
-expect_status 2 run --repo repo --base HEAD --context "$context" "${required_reviews[@]}"
-expect_status 2 run --repo "$repo" --base HEAD --context "$context" --review correctness low
-expect_status 2 run "${review_args[@]}" --review unknown high
-expect_status 2 run "${review_args[@]}" --review security ultra
+expect_status 2 run --repo repo --base HEAD --context "$context"
+expect_status 2 run "${review_args[@]}" --review correctness
+expect_status 2 run "${review_args[@]}" --review unknown
+expect_status 2 run "${review_args[@]}" --review security --review security
 assert_invocation_count 0
 
 expect_status 0 run "${review_args[@]}"
@@ -129,40 +134,56 @@ printf 'earlier-dirty\n' >"$repo/tracked.txt"
 printf 'earlier untracked\n' >"$repo/untracked.txt"
 baseline="$(env "${base_env[@]}" "$review_script" baseline --repo "$repo")"
 [[ $(git -C "$repo" status --porcelain) == $' M tracked.txt\n?? untracked.txt' ]]
-expect_status 0 run --repo "$repo" --base "$baseline" --context "$context" "${required_reviews[@]}"
+expect_status 0 run --repo "$repo" --base "$baseline" --context "$context"
 assert_invocation_count 0
 
 # Baseline separates earlier dirty edits in the same file; --path excludes unrelated files.
 printf 'approved\n' >"$repo/tracked.txt"
 printf 'unrelated\n' >"$repo/unrelated.txt"
-expect_status 0 run --repo "$repo" --base "$baseline" --path tracked.txt --context context.md "${required_reviews[@]}"
+expect_status 0 env "${base_env[@]}" GEMINI_HOME=/fake/t3 SSH_CONNECTION='127.0.0.1 0 127.0.0.1 0' \
+  "$review_script" --repo "$repo" --base "$baseline" --path tracked.txt --context context.md
 assert_invocation_count 2
 summary="$(summary_path)"
+review_dir="$(dirname "$summary")"
 for args_file in "$output_dir"/args.*.bin; do
   mapfile -d '' -t args <"$args_file"
-  for flag in --print --no-session --no-approve --no-extensions --no-skills --no-prompt-templates; do
-    [[ " ${args[*]} " == *" $flag "* ]]
-  done
-  assert_arg_pair "$args_file" --tools read,grep,find
-  attachments=()
-  for arg in "${args[@]}"; do [[ $arg != @* ]] || attachments+=("${arg#@}"); done
-  [[ ${#attachments[@]} == 2 ]]
-  grep -Fx -- '-earlier-dirty' "${attachments[0]}" >/dev/null
-  grep -Fx -- '+approved' "${attachments[0]}" >/dev/null
-  if grep -F unrelated "${attachments[0]}" >/dev/null; then exit 1; fi
-  cmp "$context" "${attachments[1]}"
+  [[ " ${args[*]} " == *" --disable-slash-commands "* ]]
+  assert_arg_pair "$args_file" --output-format text
+  assert_arg_pair "$args_file" --model gemini-4-neon
+  assert_arg_pair "$args_file" --add-dir "$review_dir"
+  settings="$(get_arg_value "$args_file" --settings)"
+  [[ $settings == *'"allowNonWorkspaceAccess":false'* ]]
+  [[ $settings == *'"write_file(*)"'* && $settings == *'"command(*)"'* ]]
+  prompt="$(get_arg_value "$args_file" --print)"
+  [[ $prompt == *"$review_dir/approved.patch"* && $prompt == *"$review_dir/task-context.md"* && $prompt == *"$review_dir/files.txt"* ]]
 done
+for env_file in "$output_dir"/env.*.txt; do
+  grep -Fx 'GEMINI_HOME=' "$env_file" >/dev/null
+  grep -Fx 'SSH_CONNECTION=' "$env_file" >/dev/null
+done
+grep -Fx 'tracked.txt' "$review_dir/files.txt" >/dev/null
+grep -Fx -- '-earlier-dirty' "$review_dir/approved.patch" >/dev/null
+grep -Fx -- '+approved' "$review_dir/approved.patch" >/dev/null
+if grep -F unrelated "$review_dir/approved.patch" >/dev/null; then exit 1; fi
+cmp "$context" "$review_dir/task-context.md"
 grep -F "Base tree: $baseline" "$summary" >/dev/null
+grep -F 'Requested reviews: correctness=high simplification=medium' "$summary" >/dev/null
+grep -F 'Model argument: gemini-4-neon' "$summary" >/dev/null
 grep -F 'Exit status: 0' "$summary" >/dev/null
 
+# Real SSH_CONNECTION is preserved; REVIEW_MODEL and optional focuses are wired through.
 clear_output
-expect_status 0 env "${base_env[@]}" REVIEW_MODEL=example/custom-model "$review_script" "${review_args[@]}" \
-  --review test-reduction low --review security xhigh --custom-review max 'Check custom.'
-assert_invocation_count 5
+expect_status 0 env "${base_env[@]}" REVIEW_MODEL=gemini-4-carbon SSH_CONNECTION='10.0.0.2 50000 10.0.0.1 22' \
+  "$review_script" "${review_args[@]}" --review test-reduction --review security
+assert_invocation_count 4
 for args_file in "$output_dir"/args.*.bin; do
-  assert_arg_pair "$args_file" --model example/custom-model
+  assert_arg_pair "$args_file" --model gemini-4-carbon
 done
-grep -F 'custom-review status=0' "$(summary_path)" >/dev/null
+for env_file in "$output_dir"/env.*.txt; do
+  grep -Fx 'SSH_CONNECTION=10.0.0.2 50000 10.0.0.1 22' "$env_file" >/dev/null
+done
+grep -F 'security-review status=0' "$(summary_path)" >/dev/null
+grep -F 'test-reduction-review status=0' "$(summary_path)" >/dev/null
 
 expect_status 1 env "${base_env[@]}" CHECKPOINT_REVIEW_TEST_MODE=mutate "$review_script" "${review_args[@]}"
 grep -F 'worktree changed while reviewers were running' "$temp_root/stderr" >/dev/null

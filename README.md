@@ -48,9 +48,10 @@ scripts/check
 
 ### Helpers
 
-- `bin/checkpoint-review`: runs parallel read-only Pi reviewers against a Git
-  delta. Override the model with `REVIEW_MODEL=provider/model-id`; see
-  `bin/checkpoint-review --help` and [skills/checkpoint-review/SKILL.md](skills/checkpoint-review/SKILL.md).
+- `bin/checkpoint-review`: runs parallel read-only Antigravity CLI (`agy`)
+  reviewers against a Git delta (default model `gemini-4-neon`). Override the
+  model with `REVIEW_MODEL=model-slug`; see `bin/checkpoint-review --help` and
+  [skills/checkpoint-review/SKILL.md](skills/checkpoint-review/SKILL.md).
 - `bin/rust-baseline`: read-only check of Cargo projects against shared lint,
   edition, and toolchain settings (`bin/rust-baseline --root "$HOME/repo"`).
 - `bin/browser-task`: scope shared Chromium commands and tab cleanup to one task.

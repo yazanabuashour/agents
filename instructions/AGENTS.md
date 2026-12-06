@@ -77,46 +77,31 @@ receipt.
 # Checkpoints
 
 Before editing, preserve the starting state needed to separate the task's delta
-from earlier work, even if review has not yet been approved.
-
-Run relevant required tests, linters, builds, and documentation or script checks.
-Record unavailable or blocked gates with the change set. Once checks pass,
+from earlier work. Run relevant non-review gates (tests, linters, builds, and
+script or doc checks) and record unavailable or blocked gates. Once checks pass,
 repeat or broaden them only for edits, failures, stale results, or unresolved
 concerns.
 
-## Choose the review mode
+- **Skip checkpoint review without asking** for small, mechanical, or low-risk
+  changes (narrow single-file fixes, small data/config/ledger edits under ~20
+  changed lines, formatting, doc-only edits that do not change contracts, test
+  trimming, filesystem commands, and local system changes).
+- **Offer checkpoint review** (ask once after non-review gates pass) for
+  substantive changes: multi-file or non-trivial code/architecture changes,
+  contract/interface/instruction changes, or high-risk behavior changes. Do not
+  run it without approval.
+- **Multi-milestone work:** Name independently coherent milestones and review
+  each completed milestone before committing it, stopping only when a finding
+  requires a user decision.
+- **User instructions override defaults.** If the user asks for review, run it;
+  if they skip review, do not run or offer it again unless they reverse that
+  decision.
 
-Choose and state one mode before implementation:
-
-- **Routine one-off work:** Skip checkpoint review without asking for
-  documentation-only edits that do not change instructions or contracts,
-  formatting, narrow test trimming, filesystem commands, and local system
-  changes.
-- **Single-checkpoint implementation:** Run non-review gates, then explicitly
-  ask whether the user wants checkpoint review. Stating that approval is absent
-  does not satisfy this step. Do not run it without approval.
-- **Multi-checkpoint implementation:** Name independently coherent milestones.
-  Review each completed milestone before committing it, and continue unless a
-  finding requires a user decision.
-
-Any implementation that changes code, behavior, instructions, or contracts and
-is not listed as routine is a single checkpoint by default.
-
-The user's instruction overrides these defaults. If the user skips review, do
-not run or offer it again unless they reverse that decision. Planning, edits,
-formatting, testing, linting, committing, and handoff do not create checkpoints.
-Do not create artificial checkpoints.
-
-## Run checkpoint review
-
-Review only the approved source delta; earlier uncommitted work is not a new
-checkpoint. When review is required or approved, use the repository's named
-replacement gate, or otherwise read and follow
-`$HOME/.agents/skills/checkpoint-review/SKILL.md`, even when another gate is
-blocked. If the skill or command is unavailable, report review as blocked. Keep
-the procedure in that global skill, not in project instructions.
-
-Commit only after all available non-review gates pass, every required or
-approved review succeeds, and all actionable in-scope findings are addressed.
-During handoff, report changed files, orchestration, gates, review results, the
-commit hash or reason for no commit, and remaining risks.
+When review is required or approved, review only the approved source delta using
+the repository's named replacement gate or
+`$HOME/.agents/skills/checkpoint-review/SKILL.md` (even if another gate is
+blocked). If the skill or command is unavailable, report review as blocked.
+Commit only after available non-review gates pass, required or approved reviews
+succeed, and actionable in-scope findings are addressed. During handoff, report
+changed files, gates, review results (if run), the commit hash or reason for no
+commit, and remaining risks.
