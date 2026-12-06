@@ -14,15 +14,15 @@ usage() {
     'Git tree and prints its hash. Run it before editing a dirty worktree; a clean' \
     "worktree's baseline is HEAD." \
     '' \
-    'Review sends read-only Antigravity CLI reviewers the diff from --base to the' \
+    'Review sends read-only Claude Code reviewers the diff from --base to the' \
     'current worktree, limited to --path pathspecs when given, with --context.' \
-    'An empty diff is a no-op. Override the default model (gemini-4-neon) with' \
-    'REVIEW_MODEL=model-slug.' \
+    'An empty diff is a no-op. Override the default model (opus) with' \
+    'REVIEW_MODEL=model.' \
     '' \
     'Default reviews (always run): correctness (high), simplification (medium)' \
     'Optional reviews: test-reduction (medium), security (high), api-compat (high), concurrency (high)' \
     'Request test-reduction only when the approved delta changes tests.' \
-    'Requires: git, agy, setsid'
+    'Requires: git, claude, setsid'
 }
 
 error() {
@@ -104,7 +104,7 @@ done
 [[ -f ${inputs[context]} && -r ${inputs[context]} ]] || error '--context must be a readable file'
 [[ ${inputs[context]} == /* ]] || inputs[context]="$PWD/${inputs[context]}"
 
-for dependency in git agy setsid; do
+for dependency in git claude setsid; do
   if ! command -v "$dependency" >/dev/null 2>&1; then
     printf 'error: %s is required\n' "$dependency" >&2
     exit 127
@@ -192,7 +192,7 @@ printf '\n' >>"$summary_file"
 printf 'Delta:\n'
 git diff --stat=200 "${diff_args[@]}"
 
-review_model="${REVIEW_MODEL:-gemini-4-neon}"
+review_model="${REVIEW_MODEL:-opus}"
 if [[ ! -s $patch_file ]]; then
   printf 'Model argument: not requested (empty delta)\n' >>"$summary_file"
   printf 'Empty delta; no review checkpoint was run.\n' | tee "$report_file"
@@ -210,28 +210,19 @@ declare -A prompts=(
   [concurrency]='Focus on concurrency, lifecycle, and operational correctness: races, async ordering, cancellation/cleanup, leaks, retry idempotency, transactions, stale cache/state, timing assumptions, and unsafe parallelism.'
 )
 
-readonly_settings='{"allowNonWorkspaceAccess":false,"permissions":{"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)","download_url(*)"]}}'
-
-run_agy() {
+run_claude() {
   trap - INT TERM HUP EXIT
-  # Strip inherited Antigravity ACP env and T3 Code's synthetic SSH_CONNECTION so standalone agy uses desktop keyring auth.
-  local env_args=(
-    -u GEMINI_HOME -u ANTIGRAVITY_APP_DATA_DIR -u ANTIGRAVITY_LS_ADDRESS
-    -u ANTIGRAVITY_CONVERSATION_ID -u ANTIGRAVITY_TRAJECTORY_ID -u ANTIGRAVITY_AGENT
-    -u ANTIGRAVITY_CSRF_TOKEN -u ANTIGRAVITY_SOURCE_METADATA -u ANTIGRAVITY_LS_VERSION
-    -u ANTIGRAVITY_AGENTAPI_EXE -u AGY_ACP_FORCE_FILE_STORAGE
-  )
-  [[ ${SSH_CONNECTION:-} != '127.0.0.1 0 127.0.0.1 0' ]] || env_args+=(-u SSH_CONNECTION)
-  exec setsid env "${env_args[@]}" agy --output-format text --disable-slash-commands \
+  # dontAsk denies reads outside the repository and review directory.
+  exec setsid claude --print --no-session-persistence --disable-slash-commands \
     --model "$review_model" --effort "$1" \
-    --add-dir "$review_dir" --settings "$readonly_settings" \
-    --print "$2"
+    --tools 'Read,Glob,Grep' --permission-mode dontAsk --strict-mcp-config \
+    --add-dir "$review_dir" -- "$2"
 }
 for review_type in "${reviews[@]}"; do
   name="$review_type-review"
   log="$review_dir/$name.log"
   prompt="$review_prefix ${prompts[$review_type]}"
-  run_agy "${efforts[$review_type]}" "$prompt" </dev/null >"$log" 2>&1 &
+  run_claude "${efforts[$review_type]}" "$prompt" </dev/null >"$log" 2>&1 &
   pids+=("$!") names+=("$name") logs+=("$log")
 done
 settle_reviews

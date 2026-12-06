@@ -3,10 +3,8 @@ set -Eeuo pipefail
 
 if [[ ${CHECKPOINT_REVIEW_TEST_MOCK:-} == 1 ]]; then
   case "${0##*/}" in
-    agy)
+    claude)
       printf '%s\0' "$@" >"$CHECKPOINT_REVIEW_TEST_OUTPUT/args.$$.bin"
-      printf 'GEMINI_HOME=%s\nSSH_CONNECTION=%s\n' "${GEMINI_HOME:-}" "${SSH_CONNECTION:-}" \
-        >"$CHECKPOINT_REVIEW_TEST_OUTPUT/env.$$.txt"
       effort=''
       previous=''
       for arg in "$@"; do
@@ -31,7 +29,7 @@ if [[ ${CHECKPOINT_REVIEW_TEST_MOCK:-} == 1 ]]; then
           printf 'reviewer mutation %s\n' "$$" >>"$CHECKPOINT_REVIEW_TEST_REPO/unrelated.txt"
           ;;
       esac
-      printf 'Mock agy completed: %s\n' "$effort"
+      printf 'Mock claude completed: %s\n' "$effort"
       exit
       ;;
   esac
@@ -58,7 +56,7 @@ output_dir="$temp_root/output"
 tmp_dir="$temp_root/tmp"
 context="$temp_root/context.md"
 mkdir -p "$repo" "$bin_dir" "$output_dir" "$tmp_dir"
-ln -s -- "$root/scripts/test-checkpoint-review" "$bin_dir/agy"
+ln -s -- "$root/scripts/test-checkpoint-review" "$bin_dir/claude"
 
 git -C "$repo" init --quiet
 git -C "$repo" config user.email test@example.com
@@ -140,26 +138,19 @@ assert_invocation_count 0
 # Baseline separates earlier dirty edits in the same file; --path excludes unrelated files.
 printf 'approved\n' >"$repo/tracked.txt"
 printf 'unrelated\n' >"$repo/unrelated.txt"
-expect_status 0 env "${base_env[@]}" GEMINI_HOME=/fake/t3 SSH_CONNECTION='127.0.0.1 0 127.0.0.1 0' \
-  "$review_script" --repo "$repo" --base "$baseline" --path tracked.txt --context context.md
+expect_status 0 run --repo "$repo" --base "$baseline" --path tracked.txt --context context.md
 assert_invocation_count 2
 summary="$(summary_path)"
 review_dir="$(dirname "$summary")"
 for args_file in "$output_dir"/args.*.bin; do
   mapfile -d '' -t args <"$args_file"
   [[ " ${args[*]} " == *" --disable-slash-commands "* ]]
-  assert_arg_pair "$args_file" --output-format text
-  assert_arg_pair "$args_file" --model gemini-4-neon
+  assert_arg_pair "$args_file" --model opus
   assert_arg_pair "$args_file" --add-dir "$review_dir"
-  settings="$(get_arg_value "$args_file" --settings)"
-  [[ $settings == *'"allowNonWorkspaceAccess":false'* ]]
-  [[ $settings == *'"write_file(*)"'* && $settings == *'"command(*)"'* ]]
-  prompt="$(get_arg_value "$args_file" --print)"
+  assert_arg_pair "$args_file" --tools Read,Glob,Grep
+  assert_arg_pair "$args_file" --permission-mode dontAsk
+  prompt="$(get_arg_value "$args_file" --)"
   [[ $prompt == *"$review_dir/approved.patch"* && $prompt == *"$review_dir/task-context.md"* && $prompt == *"$review_dir/files.txt"* ]]
-done
-for env_file in "$output_dir"/env.*.txt; do
-  grep -Fx 'GEMINI_HOME=' "$env_file" >/dev/null
-  grep -Fx 'SSH_CONNECTION=' "$env_file" >/dev/null
 done
 grep -Fx 'tracked.txt' "$review_dir/files.txt" >/dev/null
 grep -Fx -- '-earlier-dirty' "$review_dir/approved.patch" >/dev/null
@@ -168,19 +159,16 @@ if grep -F unrelated "$review_dir/approved.patch" >/dev/null; then exit 1; fi
 cmp "$context" "$review_dir/task-context.md"
 grep -F "Base tree: $baseline" "$summary" >/dev/null
 grep -F 'Requested reviews: correctness=high simplification=medium' "$summary" >/dev/null
-grep -F 'Model argument: gemini-4-neon' "$summary" >/dev/null
+grep -F 'Model argument: opus' "$summary" >/dev/null
 grep -F 'Exit status: 0' "$summary" >/dev/null
 
-# Real SSH_CONNECTION is preserved; REVIEW_MODEL and optional focuses are wired through.
+# REVIEW_MODEL and optional focuses are wired through.
 clear_output
-expect_status 0 env "${base_env[@]}" REVIEW_MODEL=gemini-4-carbon SSH_CONNECTION='10.0.0.2 50000 10.0.0.1 22' \
+expect_status 0 env "${base_env[@]}" REVIEW_MODEL=sonnet \
   "$review_script" "${review_args[@]}" --review test-reduction --review security
 assert_invocation_count 4
 for args_file in "$output_dir"/args.*.bin; do
-  assert_arg_pair "$args_file" --model gemini-4-carbon
-done
-for env_file in "$output_dir"/env.*.txt; do
-  grep -Fx 'SSH_CONNECTION=10.0.0.2 50000 10.0.0.1 22' "$env_file" >/dev/null
+  assert_arg_pair "$args_file" --model sonnet
 done
 grep -F 'security-review status=0' "$(summary_path)" >/dev/null
 grep -F 'test-reduction-review status=0' "$(summary_path)" >/dev/null

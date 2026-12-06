@@ -48,9 +48,8 @@ scripts/check
 
 ### Helpers
 
-- `bin/checkpoint-review`: runs parallel read-only Antigravity CLI (`agy`)
-  reviewers against a Git delta (default model `gemini-4-neon`). Override the
-  model with `REVIEW_MODEL=model-slug`; see `bin/checkpoint-review --help` and
+- `bin/checkpoint-review`: runs parallel read-only Claude Code (`claude`)
+  reviewers against a Git delta; see `bin/checkpoint-review --help` and
   [skills/checkpoint-review/SKILL.md](skills/checkpoint-review/SKILL.md).
 - `bin/rust-baseline`: read-only check of Cargo projects against shared lint,
   edition, and toolchain settings (`bin/rust-baseline --root "$HOME/repo"`).

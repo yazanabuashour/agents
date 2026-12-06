@@ -25,7 +25,7 @@ Write a short context file with:
 
 - The requested outcome and behavior that must remain.
 - Non-goals, unrelated changes, and accepted decisions with relevant receipts.
-- The baseline, any `--path` scope, and key affected consumer paths (reviewers use `read_file` with a repository file manifest rather than shell grep).
+- The baseline, any `--path` scope, and key affected consumer paths.
 - Gates passed, failed, or unavailable, plus known limitations.
 
 Keep the context file outside the worktree. Exclude secrets and unrelated content.
