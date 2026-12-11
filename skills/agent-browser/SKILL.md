@@ -43,9 +43,11 @@ aliases and report only observed challenges and retries; leave unknowns unknown.
 For one command, use `browser-task once <command>`. For interactive work, keep
 one `browser-task start` ID and use `browser-task do ID <command>` for stock page
 commands. Use `browser-task --help` for owned tabs and finish with
-`browser-task finish ID`. If a task must wait for a person, keep its ID for the
-handoff. The task ID does not isolate login or storage. If the shared service is
-unavailable, report it; don't change its configuration or use `close --all`.
+`browser-task finish ID`. Only after browser commands, vault sign-in, and normal
+UI cannot continue and a task must wait for a person, keep its ID for the
+handoff; when `browser-takeover` is installed, run `browser-takeover start` to
+share the Tailnet noVNC URL for `:97` and `browser-takeover stop` when done. The
+task ID does not isolate login or storage. If the shared service is unavailable, report it; don't change its configuration or use `close --all`.
 
 For explicitly clean browsing, use a fresh session and an empty JSON file via
 `--config` on every command, with inherited browser overrides cleared. This
