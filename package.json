@@ -1,0 +1,26 @@
+{
+  "name": "agents",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "npm run format:check && npm run typecheck && npm run lint",
+    "format": "oxfmt src oxlint.config.ts package.json tsconfig.json .oxfmtrc.json",
+    "format:check": "oxfmt --check src oxlint.config.ts package.json tsconfig.json .oxfmtrc.json",
+    "lint": "oxlint --deny-warnings --report-unused-disable-directives .",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@oxlint/plugins": "1.96.0",
+    "@types/node": "26.6.11",
+    "@yazanabuashour/oxlint-config": "https://github.com/yazanabuashour/typescript-lint-policy/archive/d24752785ca8a2888abb634a34d70a8b67ebc6bf.tar.gz",
+    "@yazanabuashour/tsconfig": "https://github.com/yazanabuashour/typescript-config-policy/archive/959175faba176820325428e03887726598d2d12c.tar.gz",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

@@ -24,6 +24,7 @@ scripts/install-local --apply  # install and reconcile owned paths
 | `instructions/codex.md` | `~/.codex/minimal-codex.md` |
 | `skills/<name>/**` (with `SKILL.md`) | `~/.agents/skills/<name>/**` |
 | `bin/*` (regular files) | `~/.local/bin/*` |
+| `src/**/*.ts` | `~/.local/lib/agents/**` (with generated `package.json`) |
 
 | Harness | Instruction link | Skill discovery |
 | --- | --- | --- |
@@ -40,9 +41,10 @@ Existing sessions are not reloaded; start a new session to pick up changes.
 
 ## Check and develop
 
-Requires Linux, Bash, Git, Python 3.11+, PyYAML, ShellCheck, and `shfmt`.
+Requires Linux, Bash, Git, Python 3.11+, PyYAML, Node 24+, npm, ShellCheck, and `shfmt`.
 
 ```sh
+npm ci
 scripts/check
 ```
 
@@ -55,10 +57,10 @@ scripts/check
   edition, and toolchain settings (`bin/rust-baseline --root "$HOME/repo"`).
 - `bin/browser-task`: scope shared Chromium commands and tab cleanup to one task.
   Requires Linux, Node 24+, `flock`, `XDG_RUNTIME_DIR`, and the configured agent-browser CLI.
-- `bin/browser-receipt`: summarize outcomes from text or JSONL transcripts. It
-  verifies lifecycle markers only for direct commands with matched shell tool
-  results in Pi, Claude Code, or Codex JSONL. Reports cover recorded observations,
-  not all work.
+- `bin/browser-receipt`: summarize outcomes from text or JSONL transcripts.
+  Requires Linux and Node 24+. It verifies lifecycle markers only for direct
+  commands with matched shell tool results in Pi, Claude Code, or Codex JSONL.
+  Reports cover recorded observations, not all work.
 
 ## License
 

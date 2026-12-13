@@ -95,7 +95,7 @@ def main():
     check_target(receipt_path, home)
     old = read_receipt(receipt_path)
 
-    for directory in (root / "instructions", root / "skills", root / "bin"):
+    for directory in (root / "instructions", root / "skills", root / "bin", root / "src"):
         if not directory.is_dir():
             fail(f"Source must be a directory: {directory}")
     exported = sorted(path.parent for path in (root / "skills").glob("*/SKILL.md") if path.is_file())
@@ -112,6 +112,11 @@ def main():
     files.extend(
         (source, f".local/bin/{source.name}", 0o755)
         for source in sorted((root / "bin").iterdir())
+        if source.is_file()
+    )
+    files.extend(
+        (source, str(Path(".local/lib/agents") / source.relative_to(root / "src")), 0o644)
+        for source in sorted((root / "src").rglob("*.ts"))
         if source.is_file()
     )
 
@@ -131,6 +136,12 @@ def main():
         "mode": 0o644,
     }
     copies[".gemini/config/skills.json"] = ("generated", antigravity_skills)
+    helper_package = (json.dumps({"type": "module"}, indent=2) + "\n").encode()
+    desired[".local/lib/agents/package.json"] = {
+        "sha256": hashlib.sha256(helper_package).hexdigest(),
+        "mode": 0o644,
+    }
+    copies[".local/lib/agents/package.json"] = ("generated", helper_package)
 
     shared = home / ".agents/skills"
     skill_names = {skill.name for skill in exported}
@@ -184,7 +195,8 @@ def main():
         if "sha256" in entry:
             required.update(
                 str(parent) for parent in PurePosixPath(name).parents
-                if len(parent.parts) >= 3 and parent.parts[:2] == (".agents", "skills")
+                if (len(parent.parts) >= 3 and parent.parts[:2] == (".agents", "skills"))
+                or (len(parent.parts) >= 3 and parent.parts[:3] == (".local", "lib", "agents"))
             )
     directories = set(old["directories"])
     directories.update(name for name in required if not (home / name).exists())
