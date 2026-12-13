@@ -25,6 +25,15 @@ Use these terms consistently when discussing design and implementation:
 
 Lead with the point. Use active voice, plain language, and defined acronyms.
 
+# Local tools
+
+Prefer local CLIs over MCP where available:
+
+- `gh`: GitHub.
+- `td`: Todoist (pass `--json`; the `Todos` project description holds board conventions).
+- `op-agent`: 1Password `Agent` vault (pass `--format json`, or `op-agent read "op://Agent/<item>/<field>"`).
+- `executor-cloud`: hosted Google (Gmail, Calendar, Drive) for personal and agent accounts; start with `search --namespace google`.
+
 # Code and design
 
 - Explore broadly when warranted, then implement the smallest obvious solution
