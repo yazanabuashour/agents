@@ -33,6 +33,7 @@ Prefer local CLIs over MCP where available:
 - `td`: Todoist (pass `--json`; the `Todos` project description holds board conventions).
 - `op-agent`: 1Password `Agent` vault (pass `--format json`, or `op-agent read "op://Agent/<item>/<field>"`).
 - `executor-cloud`: hosted Google (Gmail, Calendar, Drive) for personal and agent accounts; start with `search --namespace google`.
+- `health`: personal health ledger, workflows, and Almanac lookup/export (pass `--json`; run `health --help` for subcommands).
 
 # Code and design
 
