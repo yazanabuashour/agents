@@ -70,8 +70,10 @@ when the contract depends on them.
 - Never modify production systems, live databases, or build and preview
   environments that support daily work unless the user explicitly asks. State
   exactly what you will touch before acting.
-- Never push, open a pull request, or create or update a remote issue unless the
-  user explicitly asks. Follow the project's conventions.
+- Never push unless the user explicitly asks or the repository's instructions
+  require pushing to save (as in a local vault). Never open a pull request or
+  create or update a remote issue unless the user explicitly asks. Follow the
+  project's conventions.
 
 # Operational limits and quantitative claims need receipts
 
