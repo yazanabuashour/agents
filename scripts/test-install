@@ -22,8 +22,7 @@ with tempfile.TemporaryDirectory() as temporary:
     home = Path(temporary) / "home"
     shared = home / ".agents/skills"
     claude = home / ".claude/skills"
-    gemini = home / ".gemini/config/skills"
-    for directory in (shared, claude, gemini):
+    for directory in (shared, claude):
         directory.mkdir(parents=True)
 
     (claude / "synced-skill").mkdir()
@@ -92,9 +91,13 @@ with tempfile.TemporaryDirectory() as temporary:
     assert ".pi/agent/AGENTS.md" not in receipt["paths"]
     assert ".claude/skills/omarchy" not in receipt["paths"]
     assert receipt["paths"][".claude/skills/application"] == {"target": "../../.agents/skills/application"}
-    assert receipt["paths"][".gemini/config/skills/application"] == {"target": "../../../.agents/skills/application"}
+    assert ".gemini/config/skills.json" in receipt["paths"]
+    assert (home / ".gemini/config/skills.json").stat().st_mode & 0o777 == 0o644
+    assert json.loads((home / ".gemini/config/skills.json").read_text()) == {
+        "entries": [{"path": str(shared)}]
+    }
     assert (claude / "notes").resolve() == shared / "notes"
-    assert (gemini / "notes").resolve() == shared / "notes"
+    assert not (home / ".gemini/config/skills").exists()
     assert (claude / "synced-skill/SKILL.md").read_text() == "Synced independently\n"
 
     added = root / "skills/new-skill"
@@ -107,8 +110,7 @@ with tempfile.TemporaryDirectory() as temporary:
     run("--apply")
     assert not (shared / "new-skill").exists()
     assert not (claude / "new-skill").is_symlink()
-    assert not (gemini / "new-skill").is_symlink()
-    assert (claude / "renamed-skill").is_symlink() and (gemini / "renamed-skill").is_symlink()
+    assert (claude / "renamed-skill").is_symlink()
 
     (shared / "renamed-skill/local.txt").write_text("Keep\n")
     shutil.rmtree(root / "skills/renamed-skill")
@@ -122,7 +124,6 @@ with tempfile.TemporaryDirectory() as temporary:
     (shared / "application").unlink()
     run("--apply")
     assert not (claude / "application").is_symlink()
-    assert not (gemini / "application").is_symlink()
 
     baseline.write_text("Local edit\n")
     run("--apply", error="Local modification conflicts")

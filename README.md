@@ -31,7 +31,7 @@ scripts/install-local --apply  # install and reconcile owned paths
 | Codex | `~/.codex/AGENTS.md` | `~/.agents/skills` |
 | Claude Code | `~/.claude/rules/personal.md` | Per-skill links in `~/.claude/skills` |
 | OpenCode | `~/.config/opencode/AGENTS.md` | `~/.agents/skills` |
-| Antigravity | `~/.gemini/AGENTS.md` | Per-skill links in `~/.gemini/config/skills` |
+| Antigravity | `~/.gemini/AGENTS.md` | `~/.agents/skills` via generated `~/.gemini/config/skills.json` |
 
 Ownership state lives in `$XDG_STATE_HOME/agents/installed.json` (default
 `~/.local/state/agents/installed.json`). Re-running `--apply` reconciles added,

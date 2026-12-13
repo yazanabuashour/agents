@@ -15,10 +15,6 @@ INSTRUCTION_LINKS = {
     ".config/opencode/AGENTS.md": "../../.agents/AGENTS.md",
     ".gemini/AGENTS.md": "../.agents/AGENTS.md",
 }
-SKILL_LINK_ROOTS = {
-    (".claude", "skills"): "../../.agents/skills",
-    (".gemini", "config", "skills"): "../../../.agents/skills",
-}
 
 
 def fail(message):
@@ -126,6 +122,15 @@ def main():
         desired[name] = {"sha256": hashlib.sha256(content).hexdigest(), "mode": mode}
         copies[name] = (source.relative_to(root), content)
     desired.update({name: {"target": target} for name, target in INSTRUCTION_LINKS.items()})
+    # T3 Code does not expand "~" in skills.json, so the path must be absolute.
+    antigravity_skills = (
+        json.dumps({"entries": [{"path": str(home / ".agents/skills")}]}, indent=2) + "\n"
+    ).encode()
+    desired[".gemini/config/skills.json"] = {
+        "sha256": hashlib.sha256(antigravity_skills).hexdigest(),
+        "mode": 0o644,
+    }
+    copies[".gemini/config/skills.json"] = ("generated", antigravity_skills)
 
     shared = home / ".agents/skills"
     skill_names = {skill.name for skill in exported}
@@ -136,10 +141,8 @@ def main():
                 marker in desired or marker not in old["paths"]
             ):
                 skill_names.add(skill.name)
-    for root_parts, rel_base in SKILL_LINK_ROOTS.items():
-        prefix = "/".join(root_parts)
-        for name in sorted(skill_names):
-            desired[f"{prefix}/{name}"] = {"target": f"{rel_base}/{name}"}
+    for name in sorted(skill_names):
+        desired[f".claude/skills/{name}"] = {"target": f"../../.agents/skills/{name}"}
 
     changes = []
     owned = {}
