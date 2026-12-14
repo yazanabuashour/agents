@@ -35,6 +35,8 @@ Prefer local CLIs over MCP where available:
 - `executor-cloud`: hosted Google (Gmail, Calendar, Drive) for personal and agent accounts; start with `search --namespace google`.
 - `health`: personal health ledger, workflows, and Almanac lookup/export (pass `--json`; run `health --help` for subcommands).
 
+Personal photos live in self-hosted Immich; use its HTTP API via `op-agent` item `Immich Read-Only API` (see the `notes` skill for query details) instead of searching raw storage.
+
 # Code and design
 
 - Explore broadly when warranted, then implement the smallest obvious solution
