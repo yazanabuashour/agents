@@ -21,7 +21,6 @@ scripts/install-local --apply  # install and reconcile owned paths
 | Source | Installed path |
 | --- | --- |
 | `instructions/AGENTS.md` | `~/.agents/AGENTS.md` |
-| `instructions/codex.md` | `~/.codex/minimal-codex.md` |
 | `skills/<name>/**` (with `SKILL.md`) | `~/.agents/skills/<name>/**` |
 | `bin/*` (regular files) | `~/.local/bin/*` |
 | `src/**/*.ts` | `~/.local/lib/agents/**` (with generated `package.json`) |
