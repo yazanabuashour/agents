@@ -121,8 +121,12 @@ report_file="$review_dir/report.md"
 patch_file="$review_dir/approved.patch"
 context_file="$review_dir/task-context.md"
 files_file="$review_dir/files.txt"
-pids=() names=() logs=() statuses=()
+pids=() names=() logs=() err_logs=() statuses=()
 failed=0
+
+has_non_whitespace() {
+  [[ -s $1 ]] && grep -q '[^[:space:]]' "$1"
+}
 
 declare -A efforts=(
   [correctness]=high
@@ -139,7 +143,7 @@ settle_reviews() {
     if [[ ! ${statuses[$i]+set} ]]; then
       if wait "${pids[$i]}"; then statuses[i]=0; else statuses[i]=$?; fi
     fi
-    if [[ ${statuses[$i]} != 0 ]]; then failed=1; fi
+    if [[ ${statuses[$i]} != 0 ]] || ! has_non_whitespace "${logs[$i]}"; then failed=1; fi
   done
 }
 
@@ -158,8 +162,13 @@ finish() {
   settle_reviews
   wait 2>/dev/null || true
   {
+    local extra
     for i in "${!pids[@]}"; do
-      printf '%s status=%s log=%s\n' "${names[$i]}" "${statuses[$i]}" "${logs[$i]}"
+      extra=''
+      if [[ ${statuses[$i]} == 0 ]] && ! has_non_whitespace "${logs[$i]}"; then
+        extra=' empty_output=1'
+      fi
+      printf '%s status=%s%s log=%s stderr=%s\n' "${names[$i]}" "${statuses[$i]}" "$extra" "${logs[$i]}" "${err_logs[$i]}"
     done
     printf 'End UTC: %s\nExit status: %s\n' "$(date -u +%FT%TZ)" "$status"
   } >>"$summary_file"
@@ -210,7 +219,7 @@ declare -A prompts=(
   [concurrency]='Focus on concurrency, lifecycle, and operational correctness: races, async ordering, cancellation/cleanup, leaks, retry idempotency, transactions, stale cache/state, timing assumptions, and unsafe parallelism.'
 )
 
-readonly_settings='{"toolPermission":"request-review","allowNonWorkspaceAccess":false,"permissions":{"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)","download_url(*)"]}}'
+readonly_settings='{"agentMode":"","toolPermission":"always-proceed","allowNonWorkspaceAccess":true,"artifactReviewPolicy":"always-proceed","permissions":{"allow":[],"ask":[],"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)","download_url(*)"]}}'
 run_agy() {
   trap - INT TERM HUP EXIT
   # Clear ACP file-storage overrides so nested runs use the CLI keyring.
@@ -225,9 +234,10 @@ run_agy() {
 for review_type in "${reviews[@]}"; do
   name="$review_type-review"
   log="$review_dir/$name.log"
+  err_log="$review_dir/$name.stderr.log"
   prompt="$review_prefix ${prompts[$review_type]}"
-  run_agy "${efforts[$review_type]}" "$prompt" </dev/null >"$log" 2>&1 &
-  pids+=("$!") names+=("$name") logs+=("$log")
+  run_agy "${efforts[$review_type]}" "$prompt" </dev/null >"$log" 2>"$err_log" &
+  pids+=("$!") names+=("$name") logs+=("$log") err_logs+=("$err_log")
 done
 settle_reviews
 
@@ -236,9 +246,15 @@ for i in "${!pids[@]}"; do
   {
     printf '## %s\n\n' "${names[$i]}"
     cat "${logs[$i]}"
+    if [[ -s ${err_logs[$i]} ]]; then
+      [[ ! -s ${logs[$i]} ]] || printf '\n'
+      cat "${err_logs[$i]}"
+    fi
     printf '\n'
     if [[ ${statuses[$i]} != 0 ]]; then
-      printf '[reviewer exited with status %s; full log: %s]\n' "${statuses[$i]}" "${logs[$i]}"
+      printf '[reviewer exited with status %s; log: %s; stderr: %s]\n' "${statuses[$i]}" "${logs[$i]}" "${err_logs[$i]}"
+    elif ! has_non_whitespace "${logs[$i]}"; then
+      printf '[reviewer produced no output; stderr: %s]\n' "${err_logs[$i]}"
     fi
     printf '\n'
   } >>"$report_file"

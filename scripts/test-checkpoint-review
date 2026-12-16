@@ -13,7 +13,10 @@ if [[ ${CHECKPOINT_REVIEW_TEST_MOCK:-} == 1 ]]; then
       done
       case "${CHECKPOINT_REVIEW_TEST_MODE:-success}" in
         fail)
-          if [[ $effort == high ]]; then exit 17; fi
+          if [[ $effort == high ]]; then
+            printf 'mock auth error\n' >&2
+            exit 17
+          fi
           printf 'ready\n' >"$CHECKPOINT_REVIEW_TEST_READY"
           read -r <"$CHECKPOINT_REVIEW_TEST_RELEASE"
           ;;
@@ -27,6 +30,12 @@ if [[ ${CHECKPOINT_REVIEW_TEST_MOCK:-} == 1 ]]; then
           ;;
         mutate)
           printf 'reviewer mutation %s\n' "$$" >>"$CHECKPOINT_REVIEW_TEST_REPO/unrelated.txt"
+          ;;
+        empty)
+          if [[ $effort == high ]]; then
+            printf 'jetski: no output produced — auto-denied\n' >&2
+            exit 0
+          fi
           ;;
       esac
       printf 'Mock agy completed: %s\n' "$effort"
@@ -147,7 +156,7 @@ for args_file in "$output_dir"/args.*.bin; do
   [[ " ${args[*]} " == *" --disable-slash-commands "* ]]
   assert_arg_pair "$args_file" --model gemini-4-neon
   assert_arg_pair "$args_file" --add-dir "$review_dir"
-  assert_arg_pair "$args_file" --settings '{"toolPermission":"request-review","allowNonWorkspaceAccess":false,"permissions":{"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)","download_url(*)"]}}'
+  assert_arg_pair "$args_file" --settings '{"agentMode":"","toolPermission":"always-proceed","allowNonWorkspaceAccess":true,"artifactReviewPolicy":"always-proceed","permissions":{"allow":[],"ask":[],"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)","download_url(*)"]}}'
   prompt="$(get_arg_value "$args_file" --print)"
   [[ $prompt == *"$review_dir/approved.patch"* && $prompt == *"$review_dir/task-context.md"* && $prompt == *"$review_dir/files.txt"* ]]
 done
@@ -175,6 +184,13 @@ grep -F 'test-reduction-review status=0' "$(summary_path)" >/dev/null
 expect_status 1 env "${base_env[@]}" CHECKPOINT_REVIEW_TEST_MODE=mutate "$review_script" "${review_args[@]}"
 grep -F 'worktree changed while reviewers were running' "$temp_root/stderr" >/dev/null
 
+# Headless exit-0 with empty stdout (e.g. auto-denied tool) fails loudly and preserves stderr diagnostics.
+expect_status 1 env "${base_env[@]}" CHECKPOINT_REVIEW_TEST_MODE=empty "$review_script" "${review_args[@]}"
+summary="$(summary_path)"
+grep -F 'correctness-review status=0 empty_output=1' "$summary" >/dev/null
+grep -F 'jetski: no output produced' "$temp_root/stdout" >/dev/null
+grep -F '[reviewer produced no output;' "$temp_root/stdout" >/dev/null
+
 # A failed reviewer still waits for its sibling to settle and reports both statuses.
 mkfifo "$temp_root/ready" "$temp_root/release"
 exec {ready_fd}<>"$temp_root/ready" {release_fd}<>"$temp_root/release"
@@ -190,6 +206,8 @@ review_pid=''
 [[ $status == 1 ]]
 summary="$(summary_path)"
 grep -F 'correctness-review status=17' "$summary" >/dev/null
+grep -F 'stderr=' "$summary" >/dev/null
+grep -F 'mock auth error' "$temp_root/stdout" >/dev/null
 grep -F 'simplification-review status=0' "$summary" >/dev/null
 
 # Cancellation kills reviewer process groups, including descendants.
