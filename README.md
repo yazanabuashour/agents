@@ -49,7 +49,7 @@ scripts/check
 
 ### Helpers
 
-- `bin/checkpoint-review`: runs parallel read-only Antigravity (`agy`)
+- `bin/checkpoint-review`: runs parallel read-only Claude Code (`claude`)
   reviewers against a Git delta; see `bin/checkpoint-review --help` and
   [skills/checkpoint-review/SKILL.md](skills/checkpoint-review/SKILL.md).
 - `bin/rust-baseline`: read-only check of Cargo projects against shared lint,
