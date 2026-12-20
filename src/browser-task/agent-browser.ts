@@ -5,10 +5,12 @@ import * as NodePath from "node:path"
 import * as NodeProcess from "node:process"
 
 import {
+  errorMessage,
   isJsonObject,
   isNumber,
   isString,
   parseJson,
+  tryParseJsonObject,
   type JsonObject,
 } from "../json.ts"
 import { validPort } from "./cdp.ts"
@@ -49,6 +51,10 @@ const scopeFlag =
   /^(?:--(?:all|auto-connect|cdp(?:-headers)?|config|engine|namespace|new-tab|no-auto-connect|no-pin-tab|pin-tab|profile|provider|relaunch|restore(?:-[\w-]+)?|session(?:-name)?|state)|-p)(?:=|$)/
 
 const waitStates = new Set(["visible", "hidden", "attached", "detached"])
+
+const CONTROL_TIMEOUT_MS = 15_000
+
+const KILL_AFTER_MS = 2_000
 
 type SignalName = "SIGINT" | "SIGTERM"
 
@@ -144,10 +150,12 @@ export function browserCommand(
     )
 
     activeCommand = child
-    child.once("error", () => {
+    child.once("error", (cause) => {
       if (activeCommand === child) activeCommand = undefined
 
-      reject(new Error("could not run stock agent-browser"))
+      reject(
+        new Error(`could not run stock agent-browser: ${errorMessage(cause)}`),
+      )
     })
     child.once("close", (code) => {
       if (activeCommand === child) activeCommand = undefined
@@ -157,12 +165,32 @@ export function browserCommand(
   })
 }
 
+function controlErrorDetail(
+  reply: JsonObject | undefined,
+  code: number | null,
+  signal: NodeJS.Signals | null,
+): string {
+  const replyError = reply !== undefined ? reply["error"] : undefined
+
+  if (isString(replyError) && replyError.trim() !== "") {
+    return replyError.trim()
+  }
+
+  if (signal !== null) return `terminated by ${signal}`
+
+  if (code !== null && code !== 0) return `exit code ${code}`
+
+  return "unconfirmed reply"
+}
+
 export function browserJson(
   state: TaskState,
   args: readonly string[],
   cleanup = false,
 ): Promise<JsonObject> {
   if (!cleanup) guard()
+
+  const label = args.at(-2) ?? args[0] ?? "command"
 
   return new Promise((resolve, reject) => {
     const child = NodeChildProcess.spawn(
@@ -183,35 +211,71 @@ export function browserJson(
     if (!cleanup) activeCommand = child
 
     let output = ""
+    let settled = false
+    let timedOut = false
+    let killTimer: ReturnType<typeof setTimeout> | undefined
+
+    const finish = (error: Error | null, result?: JsonObject) => {
+      if (settled) return
+
+      settled = true
+      clearTimeout(timeoutTimer)
+
+      if (killTimer !== undefined) clearTimeout(killTimer)
+
+      if (activeCommand === child) activeCommand = undefined
+
+      if (error !== null) reject(error)
+      else resolve(result ?? {})
+    }
+
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true
+
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGTERM")
+      }
+
+      killTimer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill("SIGKILL")
+        }
+
+        child.stdout.destroy()
+        finish(new Error(`agent-browser timed out during ${label}`))
+      }, KILL_AFTER_MS)
+    }, CONTROL_TIMEOUT_MS)
 
     child.stdout.setEncoding("utf8").on("data", (data: string) => {
       output += data
     })
-    child.once("error", () => {
-      if (activeCommand === child) activeCommand = undefined
-
-      reject(new Error("could not run stock agent-browser"))
+    child.once("error", (cause) => {
+      finish(
+        new Error(`could not run stock agent-browser: ${errorMessage(cause)}`),
+      )
     })
-    child.once("close", (code) => {
-      if (activeCommand === child) activeCommand = undefined
+    child.once("close", (code, signal) => {
+      if (timedOut) {
+        finish(new Error(`agent-browser timed out during ${label}`))
 
-      try {
-        const reply = parseJson(output)
+        return
+      }
 
-        if (code !== 0 || !isJsonObject(reply) || reply["success"] !== true) {
-          throw new Error("unconfirmed agent-browser reply")
-        }
+      const reply = tryParseJsonObject(output)
 
+      if (code === 0 && reply !== undefined && reply["success"] === true) {
         const data = reply["data"]
 
-        resolve(isJsonObject(data) ? data : {})
-      } catch {
-        reject(
-          new Error(
-            `agent-browser did not confirm ${args.at(-2) ?? args[0] ?? "command"}`,
-          ),
-        )
+        finish(null, isJsonObject(data) ? data : {})
+
+        return
       }
+
+      finish(
+        new Error(
+          `agent-browser did not confirm ${label}: ${controlErrorDetail(reply, code, signal)}`,
+        ),
+      )
     })
   })
 }

@@ -7,6 +7,7 @@ import * as NodeProcess from "node:process"
 import { TASK_ID_PATTERN } from "../browser-protocol.ts"
 import {
   errorCode,
+  errorMessage,
   isBoolean,
   isJsonArray,
   isJsonObject,
@@ -145,15 +146,19 @@ export async function locked<T>(
         { stdio: ["ignore", "ignore", "inherit", lock.fd] },
       )
 
-      child.once("error", () => reject(new Error("could not run flock")))
-      child.once("close", (code) => {
+      child.once("error", (cause) =>
+        reject(new Error(`could not run flock: ${errorMessage(cause)}`)),
+      )
+      child.once("close", (code, signal) => {
         if (code === 0) resolve()
         else {
           reject(
             new Error(
               code === 75
                 ? "another command is running for this task"
-                : "could not lock task",
+                : signal !== null
+                  ? `could not lock task (terminated by ${signal})`
+                  : `could not lock task (exit code ${code ?? "unknown"})`,
             ),
           )
         }

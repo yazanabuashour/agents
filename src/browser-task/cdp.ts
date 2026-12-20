@@ -41,7 +41,9 @@ export async function generation(port: number): Promise<string> {
     redirect: "error",
   })
 
-  if (!response.ok) throw new Error("shared browser CDP not ready")
+  if (!response.ok) {
+    throw new Error(`shared browser CDP not ready (HTTP ${response.status})`)
+  }
 
   const payload = parseJson(await response.text())
 
@@ -231,7 +233,16 @@ export async function cdp<T>(
         if (reply === undefined || reply["id"] !== id) return
 
         if (reply["error"] !== undefined) {
-          settle(new Error(`CDP rejected ${method}`))
+          const cdpMessage = isJsonObject(reply["error"])
+            ? reply["error"]["message"]
+            : undefined
+
+          const detail =
+            isString(cdpMessage) && cdpMessage.trim() !== ""
+              ? `: ${cdpMessage.trim()}`
+              : ""
+
+          settle(new Error(`CDP rejected ${method}${detail}`))
 
           return
         }

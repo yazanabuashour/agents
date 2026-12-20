@@ -182,9 +182,9 @@ async function run(state: TaskState, args: readonly string[]): Promise<number> {
   } finally {
     try {
       await cdp(state.url, (client) => owned(state, client))
-    } catch {
+    } catch (cause) {
       console.error(
-        `Could not verify tab ownership during ${state.id}; finish will check again.`,
+        `Could not verify tab ownership during ${state.id}: ${errorMessage(cause)}; finish will check again.`,
       )
     }
   }

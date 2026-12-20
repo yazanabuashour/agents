@@ -95,7 +95,7 @@ async function readLinesFromSource(
 
         if (bufferedBytes + piece.length > MAX_LINE_BYTES) {
           throw new LineLimitError(
-            `transcript line exceeds ${MAX_LINE_BYTES} byte limit`,
+            `${sourcePath}: transcript line exceeds ${MAX_LINE_BYTES} byte limit`,
           )
         }
 
@@ -206,7 +206,7 @@ async function scanTranscript(
   } catch (cause) {
     if (cause instanceof LineLimitError) throw cause
 
-    throw new CliUsageError(errorMessage(cause))
+    throw new CliUsageError(`${sourcePath}: ${errorMessage(cause)}`)
   }
 
   return malformed

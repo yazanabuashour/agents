@@ -54,7 +54,9 @@ def receipts():
     oversized = subprocess.run(
         [RECEIPT, "report", "-"], input=b"a" * (64 * 1024 * 1024 + 1), capture_output=True, timeout=10
     )
-    assert oversized.returncode == 1 and b"exceeds" in oversized.stderr, (oversized.returncode, oversized.stderr)
+    assert oversized.returncode == 1 and b"-: transcript line exceeds" in oversized.stderr, (
+        oversized.returncode, oversized.stderr
+    )
 
 
 def browser(chromium):
