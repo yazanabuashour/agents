@@ -13,6 +13,6 @@ description: Use whenever durable knowledge, notes, or information need to be re
   not documentation-only rules. Skip this for reads and verbatim captures.
 - Preserve existing IDs, links, source evidence, and meaningful dates.
 - Verify the saved content and report its local path; pushing to the local vault
-  makes a note live on the private reader immediately, which is separate from
-  external publication.
+  updates `authority/main` immediately, which is separate from external
+  publication.
 - If `~/notes` is unavailable, report the blocker and any unsaved context.

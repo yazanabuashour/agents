@@ -45,11 +45,16 @@ def receipts():
     ]
     raw = "\n".join((first, json.dumps({"output": first}), second, verified,
                      f"browser-route/v1 id={other} route=shared", "browser-receipt/v1 id=broken",
+                     f"{first.strip()} extra-token",
                      *(json.dumps({"type": "message", "message": m}) for m in messages)))
     report = json.loads(run(RECEIPT, "report", "-", input=raw).stdout)
-    assert (report["receipts"], report["malformed"], report["shared_scopes_without_receipts"]) == (2, 1, 0), report
+    assert (report["receipts"], report["malformed"], report["shared_scopes_without_receipts"]) == (2, 2, 0), report
     assert [(g["route"], g["cleanup"], g["challenges"]) for g in report["groups"]] == [
         ("shared", "failed", "0"), ("public", "not-applicable", "unknown")], report
+    oversized = subprocess.run(
+        [RECEIPT, "report", "-"], input=b"a" * (64 * 1024 * 1024 + 1), capture_output=True, timeout=10
+    )
+    assert oversized.returncode == 1 and b"exceeds" in oversized.stderr, (oversized.returncode, oversized.stderr)
 
 
 def browser(chromium):

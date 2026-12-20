@@ -77,7 +77,7 @@ printf 'Requirements: approved edit only.\n' >"$context"
 
 review_script="$root/bin/checkpoint-review"
 base_env=(
-  PATH="$bin_dir:$PATH" REVIEW_MODEL= TMPDIR="$tmp_dir"
+  PATH="$bin_dir:$PATH" REVIEW_MODEL= REVIEW_TIMEOUT= TMPDIR="$tmp_dir"
   CHECKPOINT_REVIEW_TEST_MOCK=1 CHECKPOINT_REVIEW_TEST_OUTPUT="$output_dir"
   CHECKPOINT_REVIEW_TEST_REPO="$repo"
   CHECKPOINT_REVIEW_TEST_READY="$temp_root/ready" CHECKPOINT_REVIEW_TEST_RELEASE="$temp_root/release"
@@ -133,6 +133,7 @@ expect_status 2 run --repo repo --base HEAD --context "$context"
 expect_status 2 run "${review_args[@]}" --review correctness
 expect_status 2 run "${review_args[@]}" --review unknown
 expect_status 2 run "${review_args[@]}" --review security --review security
+expect_status 2 env "${base_env[@]}" REVIEW_TIMEOUT=0 "$review_script" "${review_args[@]}"
 assert_invocation_count 0
 
 expect_status 0 run "${review_args[@]}"
@@ -168,6 +169,8 @@ cmp "$context" "$review_dir/task-context.md"
 grep -F "Base tree: $baseline" "$summary" >/dev/null
 grep -F 'Requested reviews: correctness=high simplification=medium' "$summary" >/dev/null
 grep -F 'Model argument: opus' "$summary" >/dev/null
+grep -F 'Timeout seconds: 900' "$summary" >/dev/null
+grep -F 'Patch bytes: ' "$summary" >/dev/null
 grep -F 'Exit status: 0' "$summary" >/dev/null
 
 # REVIEW_MODEL and optional focuses are wired through.
@@ -225,6 +228,35 @@ status=0
 wait "$review_pid" || status=$?
 review_pid=''
 [[ $status == 143 ]]
+for pid in "${children[@]}"; do
+  state="$(ps -o stat= -p "$pid" || true)"
+  [[ -z $state || $state == Z* ]]
+done
+# Giant lockfile/binary diffs emit a non-fatal size warning.
+head -c 1048600 /dev/zero | tr '\0' 'a' >"$repo/big.lock"
+expect_status 0 run --repo "$repo" --base "$baseline" --path big.lock --context "$context"
+grep -F 'exceeds 1048576-byte threshold' "$temp_root/stderr" >/dev/null
+grep -F 'Patch warning: ' "$(summary_path)" >/dev/null
+rm -f -- "$repo/big.lock"
+
+# Per-reviewer wall-clock timeout kills wedged reviewers and their descendants.
+env "${base_env[@]}" REVIEW_TIMEOUT=1 CHECKPOINT_REVIEW_TEST_MODE=cancel "$review_script" "${review_args[@]}" >"$temp_root/stdout" 2>"$temp_root/stderr" &
+review_pid=$!
+children=()
+for _ in 1 2 3 4; do
+  read -r -u "$ready_fd" kind pid
+  [[ $kind == reviewer || $kind == descendant ]]
+  children+=("$pid")
+done
+status=0
+wait "$review_pid" || status=$?
+review_pid=''
+[[ $status == 1 ]]
+summary="$(summary_path)"
+grep -F 'Timeout seconds: 1' "$summary" >/dev/null
+grep -F 'correctness-review status=124 timed_out=1' "$summary" >/dev/null
+grep -F 'simplification-review status=124 timed_out=1' "$summary" >/dev/null
+grep -F '[reviewer timed out after 1s (status 124);' "$temp_root/stdout" >/dev/null
 for pid in "${children[@]}"; do
   state="$(ps -o stat= -p "$pid" || true)"
   [[ -z $state || $state == Z* ]]

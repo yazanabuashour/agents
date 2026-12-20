@@ -1,8 +1,10 @@
 import {
+  errorMessage,
   isJsonArray,
   isJsonObject,
   isString,
   parseJson,
+  tryParseJsonObject,
   type JsonObject,
 } from "../json.ts"
 
@@ -84,24 +86,112 @@ function openSocket(url: string): Promise<WebSocket> {
   const socket = new WebSocket(url)
 
   return new Promise((resolve, reject) => {
-    socket.addEventListener("open", () => resolve(socket), { once: true })
-    socket.addEventListener(
-      "error",
-      () => reject(new Error("CDP connection failed")),
-      { once: true },
-    )
-    socket.addEventListener(
-      "close",
-      () => reject(new Error("CDP connection closed")),
-      { once: true },
-    )
-    setTimeout(() => {
-      if (socket.readyState === WebSocket.CONNECTING) {
-        socket.close()
-        reject(new Error("CDP connection timed out"))
-      }
-    }, TRIPWIRE_MS).unref()
+    const settle = (error: Error | null) => {
+      clearTimeout(timer)
+      socket.removeEventListener("open", onOpen)
+      socket.removeEventListener("error", onError)
+      socket.removeEventListener("close", onClose)
+
+      if (error !== null) reject(error)
+      else resolve(socket)
+    }
+
+    const onOpen = () => settle(null)
+    const onError = () => settle(new Error("CDP connection failed"))
+    const onClose = () => settle(new Error("CDP connection closed"))
+
+    const timer = setTimeout(() => {
+      settle(new Error("CDP connection timed out"))
+      socket.close()
+    }, TRIPWIRE_MS)
+
+    socket.addEventListener("open", onOpen)
+    socket.addEventListener("error", onError)
+    socket.addEventListener("close", onClose)
   })
+}
+
+type CdpSender = (method: string, params?: JsonObject) => Promise<JsonObject>
+
+async function closeTarget(
+  socket: WebSocket,
+  send: CdpSender,
+  getTargets: () => Promise<TargetInfo[]>,
+  targetId: string,
+): Promise<void> {
+  let onMessage: ((event: MessageEvent) => void) | undefined
+  let onClose: (() => void) | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const cleanup = () => {
+    if (onMessage !== undefined) {
+      socket.removeEventListener("message", onMessage)
+      onMessage = undefined
+    }
+
+    if (onClose !== undefined) {
+      socket.removeEventListener("close", onClose)
+      onClose = undefined
+    }
+
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      timer = undefined
+    }
+  }
+
+  const destroyed = new Promise<boolean>((resolve) => {
+    const done = (value: boolean) => {
+      cleanup()
+      resolve(value)
+    }
+
+    onMessage = (event: MessageEvent) => {
+      if (!isString(event.data)) return
+
+      const payload = tryParseJsonObject(event.data)
+
+      if (payload === undefined) return
+
+      const params = payload["params"]
+
+      if (
+        payload["method"] === "Target.targetDestroyed" &&
+        isJsonObject(params) &&
+        params["targetId"] === targetId
+      ) {
+        done(true)
+      }
+    }
+
+    onClose = () => done(false)
+    socket.addEventListener("message", onMessage)
+    socket.addEventListener("close", onClose)
+    timer = setTimeout(() => done(false), TRIPWIRE_MS)
+  })
+
+  try {
+    // Chrome can acknowledge closeTarget before the page is gone.
+    const result = await send("Target.closeTarget", { targetId })
+
+    if (result["success"] === false || !(await destroyed)) {
+      throw new Error("target destruction was not confirmed")
+    }
+  } catch (error) {
+    cleanup()
+
+    if (socket.readyState !== WebSocket.OPEN) throw error
+
+    let targets: TargetInfo[]
+
+    try {
+      targets = await getTargets()
+    } catch {
+      throw error
+    }
+
+    if (targets.some((target) => target.targetId === targetId)) throw error
+  }
 }
 
 export async function cdp<T>(
@@ -111,8 +201,14 @@ export async function cdp<T>(
   const socket = await openSocket(url)
   let serial = 0
 
-  const send = (method: string, params?: JsonObject): Promise<JsonObject> =>
+  const send: CdpSender = (method, params) =>
     new Promise((resolve, reject) => {
+      if (socket.readyState !== WebSocket.OPEN) {
+        reject(new Error(`CDP disconnected during ${method}`))
+
+        return
+      }
+
       const id = ++serial
 
       const settle = (error: Error | null, result?: JsonObject) => {
@@ -130,9 +226,9 @@ export async function cdp<T>(
       const message = (event: MessageEvent) => {
         if (!isString(event.data)) return
 
-        const reply = parseJson(event.data)
+        const reply = tryParseJsonObject(event.data)
 
-        if (!isJsonObject(reply) || reply["id"] !== id) return
+        if (reply === undefined || reply["id"] !== id) return
 
         if (reply["error"] !== undefined) {
           settle(new Error(`CDP rejected ${method}`))
@@ -156,7 +252,11 @@ export async function cdp<T>(
       const request =
         params === undefined ? { id, method } : { id, method, params }
 
-      socket.send(JSON.stringify(request))
+      try {
+        socket.send(JSON.stringify(request))
+      } catch (cause) {
+        settle(cause instanceof Error ? cause : new Error(errorMessage(cause)))
+      }
     })
 
   const getTargets = async (): Promise<TargetInfo[]> =>
@@ -177,52 +277,8 @@ export async function cdp<T>(
     await send("Target.setDiscoverTargets", { discover })
   }
 
-  const closeTab = async (targetId: string): Promise<void> => {
-    let onMessage: ((event: MessageEvent) => void) | undefined
-    let timer: ReturnType<typeof setTimeout> | undefined
-
-    const destroyed = new Promise<boolean>((resolve) => {
-      onMessage = (event: MessageEvent) => {
-        if (!isString(event.data)) return
-
-        const payload = parseJson(event.data)
-
-        if (!isJsonObject(payload)) return
-
-        const params = payload["params"]
-
-        if (
-          payload["method"] === "Target.targetDestroyed" &&
-          isJsonObject(params) &&
-          params["targetId"] === targetId
-        ) {
-          resolve(true)
-        }
-      }
-
-      socket.addEventListener("message", onMessage)
-      timer = setTimeout(() => resolve(false), TRIPWIRE_MS)
-    })
-
-    try {
-      // Chrome can acknowledge closeTarget before the page is gone.
-      await send("Target.closeTarget", { targetId })
-
-      if (!(await destroyed)) {
-        throw new Error("target destruction was not confirmed")
-      }
-    } catch (error) {
-      const targets = await getTargets()
-
-      if (targets.some((target) => target.targetId === targetId)) throw error
-    } finally {
-      if (onMessage !== undefined) {
-        socket.removeEventListener("message", onMessage)
-      }
-
-      if (timer !== undefined) clearTimeout(timer)
-    }
-  }
+  const closeTab = (targetId: string): Promise<void> =>
+    closeTarget(socket, send, getTargets, targetId)
 
   try {
     return await action({

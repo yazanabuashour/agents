@@ -17,12 +17,13 @@ usage() {
     'Review sends read-only Claude Code reviewers the diff from --base to the' \
     'current worktree, limited to --path pathspecs when given, with --context.' \
     'An empty diff is a no-op. Override the default model (opus) with' \
-    'REVIEW_MODEL=model.' \
+    'REVIEW_MODEL=model and the per-reviewer timeout (900s) with' \
+    'REVIEW_TIMEOUT=seconds.' \
     '' \
     'Default reviews (always run): correctness (high), simplification (medium)' \
     'Optional reviews: test-reduction (medium), security (high), api-compat (high), concurrency (high)' \
     'Request test-reduction only when the approved delta changes tests.' \
-    'Requires: git, claude, setsid'
+    'Requires: git, claude, setsid, timeout'
 }
 
 error() {
@@ -104,7 +105,11 @@ done
 [[ -f ${inputs[context]} && -r ${inputs[context]} ]] || error '--context must be a readable file'
 [[ ${inputs[context]} == /* ]] || inputs[context]="$PWD/${inputs[context]}"
 
-for dependency in git claude setsid; do
+review_timeout="${REVIEW_TIMEOUT:-900}"
+[[ $review_timeout =~ ^[1-9][0-9]*$ ]] || error "REVIEW_TIMEOUT must be a positive integer number of seconds: $review_timeout"
+patch_warn_bytes=1048576
+
+for dependency in git claude setsid timeout; do
   if ! command -v "$dependency" >/dev/null 2>&1; then
     printf 'error: %s is required\n' "$dependency" >&2
     exit 127
@@ -126,6 +131,10 @@ failed=0
 
 has_non_whitespace() {
   [[ -s $1 ]] && grep -q '[^[:space:]]' "$1"
+}
+
+reviewer_timed_out() {
+  [[ $1 == 124 ]] || { [[ $1 == 137 && -s $2 ]] && grep -Eq '^timeout: sending signal (TERM|KILL)' "$2"; }
 }
 
 declare -A efforts=(
@@ -165,7 +174,9 @@ finish() {
     local extra
     for i in "${!pids[@]}"; do
       extra=''
-      if [[ ${statuses[$i]} == 0 ]] && ! has_non_whitespace "${logs[$i]}"; then
+      if reviewer_timed_out "${statuses[$i]}" "${err_logs[$i]}"; then
+        extra=' timed_out=1'
+      elif [[ ${statuses[$i]} == 0 ]] && ! has_non_whitespace "${logs[$i]}"; then
         extra=' empty_output=1'
       fi
       printf '%s status=%s%s log=%s stderr=%s\n' "${names[$i]}" "${statuses[$i]}" "$extra" "${logs[$i]}" "${err_logs[$i]}"
@@ -195,7 +206,9 @@ git diff --binary "${diff_args[@]}" >"$patch_file"
 git ls-files --cached --others --exclude-standard >"$files_file"
 cp -- "${inputs[context]}" "$context_file"
 chmod 400 "$patch_file" "$context_file" "$files_file"
-printf 'Base tree: %s\nCurrent tree: %s\nPaths:' "$base_tree" "$current_tree" >>"$summary_file"
+patch_bytes="$(wc -c <"$patch_file")"
+patch_bytes="${patch_bytes//[[:space:]]/}"
+printf 'Base tree: %s\nCurrent tree: %s\nPatch bytes: %s\nPaths:' "$base_tree" "$current_tree" "$patch_bytes" >>"$summary_file"
 if [[ ${#paths[@]} == 0 ]]; then printf ' (all)' >>"$summary_file"; else printf ' %q' "${paths[@]}" >>"$summary_file"; fi
 printf '\n' >>"$summary_file"
 printf 'Delta:\n'
@@ -207,7 +220,12 @@ if [[ ! -s $patch_file ]]; then
   printf 'Empty delta; no review checkpoint was run.\n' | tee "$report_file"
   exit 0
 fi
-printf 'Model argument: %s\n' "$review_model" >>"$summary_file"
+printf 'Model argument: %s\nTimeout seconds: %s\n' "$review_model" "$review_timeout" >>"$summary_file"
+if ((patch_bytes > patch_warn_bytes)); then
+  printf 'Patch warning: %s bytes exceeds %s-byte threshold\n' "$patch_bytes" "$patch_warn_bytes" >>"$summary_file"
+  printf 'warning: diff is %s bytes (exceeds %s-byte threshold); giant lockfile or binary diffs can slow or truncate review; narrow scope with --path if unintended\n' \
+    "$patch_bytes" "$patch_warn_bytes" >&2
+fi
 
 review_prefix="Review only the approved delta in $patch_file against the requirements, non-goals, and prior decisions in $context_file. A list of repository files is in $files_file. The caller chose its baseline, which may include earlier uncommitted edits. Use read-only tools to inspect relevant repository context and follow applicable context instructions. Inspect and report only. Do not edit files, run validation or another review gate, or delegate. Relate each actionable finding to the approved delta and supplied task contract. Put unrelated existing issues in a separate follow-up section, not checkpoint findings. To challenge an accepted decision, name it, provide new concrete failure evidence, and explain why the accepted constraints no longer suffice. Include severity, file:line references, the failure scenario or benefit, and the smallest safe fix. If there are no actionable findings for your focus, say so."
 declare -A prompts=(
@@ -222,7 +240,7 @@ declare -A prompts=(
 run_claude() {
   trap - INT TERM HUP EXIT
   # dontAsk denies anything that would prompt, so headless reviewers cannot hang or widen access.
-  exec setsid claude --print --no-session-persistence --disable-slash-commands \
+  exec setsid timeout --verbose --kill-after=5 "$review_timeout" claude --print --no-session-persistence --disable-slash-commands \
     --model "$review_model" --effort "$1" \
     --tools 'Read,Glob,Grep' --permission-mode dontAsk --strict-mcp-config \
     --add-dir "$review_dir" -- "$2"
@@ -247,7 +265,9 @@ for i in "${!pids[@]}"; do
       cat "${err_logs[$i]}"
     fi
     printf '\n'
-    if [[ ${statuses[$i]} != 0 ]]; then
+    if reviewer_timed_out "${statuses[$i]}" "${err_logs[$i]}"; then
+      printf '[reviewer timed out after %ss (status %s); log: %s; stderr: %s]\n' "$review_timeout" "${statuses[$i]}" "${logs[$i]}" "${err_logs[$i]}"
+    elif [[ ${statuses[$i]} != 0 ]]; then
       printf '[reviewer exited with status %s; log: %s; stderr: %s]\n' "${statuses[$i]}" "${logs[$i]}" "${err_logs[$i]}"
     elif ! has_non_whitespace "${logs[$i]}"; then
       printf '[reviewer produced no output; stderr: %s]\n' "${err_logs[$i]}"

@@ -162,7 +162,7 @@ def main():
         is_link = (after is not None and "target" in after) or "target" in old["paths"].get(name, {})
         check_target(target, home, link=is_link)
         before = fingerprint(target)
-        if name in old["paths"] and before is not None and before != old["paths"][name]:
+        if name in old["paths"] and before is not None and before != old["paths"][name] and before != after:
             fail(f"Local modification conflicts with ownership receipt: {target}. "
                  "Save or reconcile the local change before reinstalling.")
         if after is None:

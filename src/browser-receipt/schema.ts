@@ -2,7 +2,7 @@ import * as NodeCrypto from "node:crypto"
 
 import { TASK_ID_PATTERN } from "../browser-protocol.ts"
 
-const MARKER = "browser-receipt/v1"
+export const RECEIPT_MARKER = "browser-receipt/v1"
 
 const INTENT_CHOICES = new Set(["read", "act"])
 
@@ -100,7 +100,8 @@ const ID_PATTERN = /^[0-9a-f]{32}$/
 
 const COUNT_PATTERN = /^(?:0|[1-9][0-9]*|unknown)$/
 
-export const RECORD_PATTERN = /(?<![\w/-])browser-receipt\/v1 id=[^\r\n"\\]*/g
+export const RECORD_PATTERN =
+  /(?<![\w/-])browser-receipt\/v1 id=[^\s"\\]*(?:[ \t]+[^\s"\\]+){0,12}/g
 
 export class CliUsageError extends Error {}
 
@@ -282,7 +283,7 @@ export function decodeReceipt(line: string): ReceiptRow | undefined {
 }
 
 export function formatReceipt(row: ReceiptRow): string {
-  return `${MARKER} ${FIELDS.map((key) => `${key}=${row[key]}`).join(" ")}`
+  return `${RECEIPT_MARKER} ${FIELDS.map((key) => `${key}=${row[key]}`).join(" ")}`
 }
 
 export function compareGroups(left: ReceiptRow, right: ReceiptRow): number {

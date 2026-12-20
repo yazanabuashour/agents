@@ -144,9 +144,11 @@ export function browserCommand(
     )
 
     activeCommand = child
-    child.once("error", () =>
-      reject(new Error("could not run stock agent-browser")),
-    )
+    child.once("error", () => {
+      if (activeCommand === child) activeCommand = undefined
+
+      reject(new Error("could not run stock agent-browser"))
+    })
     child.once("close", (code) => {
       if (activeCommand === child) activeCommand = undefined
 
@@ -185,9 +187,11 @@ export function browserJson(
     child.stdout.setEncoding("utf8").on("data", (data: string) => {
       output += data
     })
-    child.once("error", () =>
-      reject(new Error("could not run stock agent-browser")),
-    )
+    child.once("error", () => {
+      if (activeCommand === child) activeCommand = undefined
+
+      reject(new Error("could not run stock agent-browser"))
+    })
     child.once("close", (code) => {
       if (activeCommand === child) activeCommand = undefined
 

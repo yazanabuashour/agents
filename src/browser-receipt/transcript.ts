@@ -166,6 +166,13 @@ export function recordTaskResult(
   shared: Set<string>,
   cleanup: Map<string, Set<CleanupStatus>>,
 ): void {
+  if (
+    !output.includes("browser-route/v1") &&
+    !output.includes("browser-cleanup/v1")
+  ) {
+    return
+  }
+
   const lines = output.split(/\r\n|\n|\r/)
   let scope = call.action === "finish" ? call.args : undefined
 

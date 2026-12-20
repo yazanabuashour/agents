@@ -1,12 +1,12 @@
 import * as NodeFS from "node:fs"
 import * as NodeProcess from "node:process"
-import * as NodeReadline from "node:readline"
 import * as NodeUtil from "node:util"
 
 import type { CleanupStatus } from "./browser-protocol.ts"
 import {
   CliUsageError,
   GROUP_KEYS,
+  RECEIPT_MARKER,
   RECORD_PATTERN,
   buildReceiptRow,
   compareGroups,
@@ -22,36 +22,107 @@ import {
 } from "./browser-receipt/transcript.ts"
 import { errorMessage, tryParseJsonObject } from "./json.ts"
 
+const MAX_LINE_BYTES = 64 * 1024 * 1024
+
+const RECEIPT_MARKER_BYTES = Buffer.from(RECEIPT_MARKER)
+
+const TASK_MARKER_BYTES = Buffer.from("browser-task")
+
 const usageHelp = `Usage: browser-receipt record --site ALIAS --action ALIAS (--scope ID | --route ROUTE) --intent INTENT --outcome OUTCOME [--blocker BLOCKER] [--recovery RECOVERY] [--retries N] [--challenges N]
        browser-receipt report PATH...`
 
-async function readLinesFromSource(
-  sourcePath: string,
-  onLine: (line: string) => void,
-): Promise<void> {
-  const stream =
-    sourcePath === "-"
-      ? NodeProcess.stdin
-      : NodeFS.createReadStream(sourcePath, { encoding: "utf8" })
+class LineLimitError extends Error {}
 
-  if (sourcePath !== "-") {
-    await new Promise<void>((resolve, reject) => {
-      stream.once("open", () => resolve())
-      stream.once("error", reject)
-    })
-  } else {
-    stream.setEncoding("utf8")
+interface PendingCall {
+  readonly call: TaskCall
+  readonly needle: Buffer
+}
+
+function hasPendingCall(
+  lineBytes: Buffer,
+  calls: ReadonlyMap<string, PendingCall>,
+): boolean {
+  for (const { needle } of calls.values()) {
+    if (lineBytes.includes(needle)) return true
   }
 
-  const reader = NodeReadline.createInterface({
-    input: stream,
-    crlfDelay: Number.POSITIVE_INFINITY,
-  })
+  return false
+}
+
+async function readLinesFromSource(
+  sourcePath: string,
+  onLine: (lineBytes: Buffer) => void,
+): Promise<void> {
+  const fileStream =
+    sourcePath === "-" ? undefined : NodeFS.createReadStream(sourcePath)
+
+  const stream: NodeJS.ReadableStream = fileStream ?? NodeProcess.stdin
+
+  let buffered: Buffer[] = []
+  let bufferedBytes = 0
+
+  const emit = (lineBytes: Buffer) => {
+    const trimmed =
+      lineBytes.length > 0 && lineBytes.at(-1) === 0x0d
+        ? lineBytes.subarray(0, -1)
+        : lineBytes
+
+    onLine(trimmed)
+  }
+
+  const flush = () => {
+    const first = buffered[0]
+
+    if (first === undefined) return
+
+    emit(buffered.length === 1 ? first : Buffer.concat(buffered, bufferedBytes))
+    buffered = []
+    bufferedBytes = 0
+  }
 
   try {
-    for await (const line of reader) onLine(line)
+    for await (const rawChunk of stream) {
+      const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk)
+      let offset = 0
+
+      while (offset < chunk.length) {
+        const newline = chunk.indexOf(0x0a, offset)
+
+        const piece = chunk.subarray(
+          offset,
+          newline === -1 ? chunk.length : newline,
+        )
+
+        if (bufferedBytes + piece.length > MAX_LINE_BYTES) {
+          throw new LineLimitError(
+            `transcript line exceeds ${MAX_LINE_BYTES} byte limit`,
+          )
+        }
+
+        if (newline === -1) {
+          buffered.push(piece)
+          bufferedBytes += piece.length
+          break
+        }
+
+        if (buffered.length === 0) {
+          emit(piece)
+        } else {
+          if (piece.length > 0) {
+            buffered.push(piece)
+            bufferedBytes += piece.length
+          }
+
+          flush()
+        }
+
+        offset = newline + 1
+      }
+    }
+
+    flush()
   } finally {
-    reader.close()
+    fileStream?.destroy()
   }
 }
 
@@ -70,6 +141,77 @@ function parseReportArgs(args: readonly string[]) {
   }
 }
 
+async function scanTranscript(
+  sourcePath: string,
+  rows: Map<string, ReceiptRow>,
+  shared: Set<string>,
+  cleanup: Map<string, Set<CleanupStatus>>,
+): Promise<number> {
+  const calls = new Map<string, PendingCall>()
+  let malformed = 0
+
+  try {
+    await readLinesFromSource(sourcePath, (lineBytes) => {
+      const hasReceipt = lineBytes.includes(RECEIPT_MARKER_BYTES)
+
+      const hasTask =
+        lineBytes.includes(TASK_MARKER_BYTES) ||
+        hasPendingCall(lineBytes, calls)
+
+      if (!hasReceipt && !hasTask) return
+
+      const line = lineBytes.toString("utf8")
+
+      if (hasTask && line.trimStart().startsWith("{")) {
+        const parsed = tryParseJsonObject(line)
+
+        if (parsed !== undefined) {
+          for (const event of shellEvents(parsed)) {
+            if (event.command !== undefined) {
+              const matched = matchTaskCommand(event.command)
+
+              if (matched !== undefined) {
+                calls.set(event.callId, {
+                  call: matched,
+                  needle: Buffer.from(
+                    JSON.stringify(event.callId).slice(1, -1),
+                  ),
+                })
+              }
+            } else if (event.output !== undefined) {
+              const pending = calls.get(event.callId)
+
+              if (pending !== undefined) {
+                calls.delete(event.callId)
+                recordTaskResult(pending.call, event.output, shared, cleanup)
+              }
+            }
+          }
+        }
+      }
+
+      if (!hasReceipt) return
+
+      for (const match of line.matchAll(RECORD_PATTERN)) {
+        const row = decodeReceipt(match[0])
+
+        if (row === undefined) {
+          malformed += 1
+          continue
+        }
+
+        if (!rows.has(row.id)) rows.set(row.id, row)
+      }
+    })
+  } catch (cause) {
+    if (cause instanceof LineLimitError) throw cause
+
+    throw new CliUsageError(errorMessage(cause))
+  }
+
+  return malformed
+}
+
 async function runReport(paths: readonly string[]): Promise<void> {
   if (paths.length === 0) {
     throw new CliUsageError("report requires at least one path or '-'")
@@ -81,45 +223,7 @@ async function runReport(paths: readonly string[]): Promise<void> {
   let malformed = 0
 
   for (const sourcePath of paths) {
-    const calls = new Map<string, TaskCall>()
-
-    try {
-      await readLinesFromSource(sourcePath, (line) => {
-        if (line.trimStart().startsWith("{")) {
-          const parsed = tryParseJsonObject(line)
-
-          if (parsed !== undefined) {
-            for (const event of shellEvents(parsed)) {
-              if (event.command !== undefined) {
-                const matched = matchTaskCommand(event.command)
-
-                if (matched !== undefined) calls.set(event.callId, matched)
-              } else if (event.output !== undefined) {
-                const call = calls.get(event.callId)
-
-                if (call !== undefined) {
-                  calls.delete(event.callId)
-                  recordTaskResult(call, event.output, shared, cleanup)
-                }
-              }
-            }
-          }
-        }
-
-        for (const match of line.matchAll(RECORD_PATTERN)) {
-          const row = decodeReceipt(match[0])
-
-          if (row === undefined) {
-            malformed += 1
-            continue
-          }
-
-          if (!rows.has(row.id)) rows.set(row.id, row)
-        }
-      })
-    } catch (cause) {
-      throw new CliUsageError(errorMessage(cause))
-    }
+    malformed += await scanTranscript(sourcePath, rows, shared, cleanup)
   }
 
   const counts = new Map<string, { row: ReceiptRow; count: number }>()

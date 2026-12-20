@@ -152,7 +152,11 @@ with tempfile.TemporaryDirectory() as temporary:
 
     baseline.write_text("Local edit\n")
     run("--apply", error="Local modification conflicts")
-    baseline.write_bytes((root / "instructions/AGENTS.md").read_bytes())
+    # Reconciling a local edit into source updates the ownership receipt without failing.
+    (root / "instructions/AGENTS.md").write_text("Local edit\n")
+    run("--apply")
+    (root / "instructions/AGENTS.md").write_bytes((source_root / "instructions/AGENTS.md").read_bytes())
+    run("--apply")
     baseline.chmod(0o644)
     run("--apply", error="Local modification conflicts")
     baseline.chmod(0o600)

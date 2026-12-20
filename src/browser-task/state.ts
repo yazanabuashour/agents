@@ -119,7 +119,7 @@ export async function listPendingTaskIds(): Promise<string[]> {
 
 async function cleanupLock(id: string, lockPath: string): Promise<void> {
   try {
-    await NodeFSP.readFile(stateFile(id))
+    await NodeFSP.access(stateFile(id))
   } catch (cause) {
     if (errorCode(cause) !== "ENOENT") throw cause
 

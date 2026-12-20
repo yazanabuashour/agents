@@ -40,7 +40,7 @@ Existing sessions are not reloaded; start a new session to pick up changes.
 
 ## Check and develop
 
-Requires Linux, Bash, Git, Python 3.11+, PyYAML, Node 24+, npm, ShellCheck, and `shfmt`.
+Requires Linux, Bash, Git, Python 3.9+, PyYAML, Node 24+, npm, ShellCheck, and `shfmt`.
 
 ```sh
 npm ci
@@ -52,8 +52,6 @@ scripts/check
 - `bin/checkpoint-review`: runs parallel read-only Claude Code (`claude`)
   reviewers against a Git delta; see `bin/checkpoint-review --help` and
   [skills/checkpoint-review/SKILL.md](skills/checkpoint-review/SKILL.md).
-- `bin/rust-baseline`: read-only check of Cargo projects against shared lint,
-  edition, and toolchain settings (`bin/rust-baseline --root "$HOME/repo"`).
 - `bin/browser-task`: scope shared Chromium commands and tab cleanup to one task.
   Requires Linux, Node 24+, `flock`, `XDG_RUNTIME_DIR`, and the configured agent-browser CLI.
 - `bin/browser-receipt`: summarize outcomes from text or JSONL transcripts.
