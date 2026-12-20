@@ -13,8 +13,7 @@
   "devDependencies": {
     "@oxlint/plugins": "1.96.0",
     "@types/node": "26.6.11",
-    "@yazanabuashour/oxlint-config": "https://github.com/yazanabuashour/typescript-lint-policy/archive/d24752785ca8a2888abb634a34d70a8b67ebc6bf.tar.gz",
-    "@yazanabuashour/tsconfig": "https://github.com/yazanabuashour/typescript-config-policy/archive/959175faba176820325428e03887726598d2d12c.tar.gz",
+    "@yazanabuashour/oxlint-config": "https://github.com/yazanabuashour/typescript-lint-policy/archive/030ef0a278a563f5658375bd179ad05b8f1a4972.tar.gz",
     "oxfmt": "0.81.0",
     "oxlint": "1.96.0",
     "oxlint-tsgolint": "7.0.2009",
