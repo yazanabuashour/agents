@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-shell_files=(bin/browser-receipt bin/browser-task bin/checkpoint-review scripts/check scripts/test-checkpoint-review)
+shell_files=(bin/browser-task bin/checkpoint-review scripts/check scripts/test-checkpoint-review)
 for script in "${shell_files[@]}"; do bash -n "$script"; done
 shellcheck -x "${shell_files[@]}"
 shfmt -d -i 2 -ci "${shell_files[@]}"

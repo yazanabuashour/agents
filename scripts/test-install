@@ -84,24 +84,18 @@ with tempfile.TemporaryDirectory() as temporary:
     assert baseline.stat().st_mode & 0o777 == 0o600
     assert (home / ".local/bin/checkpoint-review").stat().st_mode & 0o777 == 0o755
     assert (home / ".local/bin/browser-task").stat().st_mode & 0o777 == 0o755
-    assert (home / ".local/bin/browser-receipt").stat().st_mode & 0o777 == 0o755
     assert (home / ".local/lib/agents/browser-task.ts").stat().st_mode & 0o777 == 0o644
-    assert (home / ".local/lib/agents/browser-receipt.ts").stat().st_mode & 0o777 == 0o644
     assert json.loads((home / ".local/lib/agents/package.json").read_text()) == {"type": "module"}
     assert not (home / ".local/bin/__pycache__").exists()
     assert not (shared / "not-exported").exists()
 
     if shutil.which("node"):
-        for binary, expected in (
-            ("browser-task", "Usage: browser-task"),
-            ("browser-receipt", "Usage: browser-receipt"),
-        ):
-            installed = subprocess.run(
-                [str(home / ".local/bin" / binary), "--help"],
-                cwd=home, env=environment, capture_output=True, text=True, check=False,
-            )
-            assert installed.returncode == 0, installed.stderr
-            assert expected in installed.stdout, installed.stdout
+        installed = subprocess.run(
+            [str(home / ".local/bin/browser-task"), "--help"],
+            cwd=home, env=environment, capture_output=True, text=True, check=False,
+        )
+        assert installed.returncode == 0, installed.stderr
+        assert "Usage: browser-task" in installed.stdout, installed.stdout
 
     receipt = json.loads(receipt_path.read_text())
     assert ".pi/agent/AGENTS.md" not in receipt["paths"]

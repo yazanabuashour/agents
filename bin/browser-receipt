@@ -1,8 +1,0 @@
-#!/usr/bin/env sh
-set -eu
-
-root=$(dirname -- "$(dirname -- "$(readlink -f -- "$0")")")
-if [ -f "$root/lib/agents/browser-receipt.ts" ]; then
-  exec node "$root/lib/agents/browser-receipt.ts" "$@"
-fi
-exec node "$root/src/browser-receipt.ts" "$@"

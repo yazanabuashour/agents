@@ -54,10 +54,6 @@ scripts/check
   [skills/checkpoint-review/SKILL.md](skills/checkpoint-review/SKILL.md).
 - `bin/browser-task`: scope shared Chromium commands and tab cleanup to one task.
   Requires Linux, Node 24+, `flock`, `XDG_RUNTIME_DIR`, and the configured agent-browser CLI.
-- `bin/browser-receipt`: summarize outcomes from text or JSONL transcripts.
-  Requires Linux and Node 24+. It verifies lifecycle markers only for direct
-  commands with matched shell tool results in Pi, Claude Code, or Codex JSONL.
-  Reports cover recorded observations, not all work.
 
 ## License
 

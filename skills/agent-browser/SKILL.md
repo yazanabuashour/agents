@@ -1,7 +1,7 @@
 ---
 name: agent-browser
 description: Use for browser automation, screenshots, extraction, web-app testing, Electron interaction, and cloud-browser workflows; also when standard web search or retrieval fails or misses content.
-compatibility: Requires browser-task, browser-receipt, and the stock agent-browser CLI. Shared tasks require the configured local Chromium service.
+compatibility: Requires browser-task and the stock agent-browser CLI. Shared tasks require the configured local Chromium service.
 ---
 
 # agent-browser
@@ -32,11 +32,6 @@ and load it with `agent-browser skills get <name>`.
 Read saved screenshots with your image-reading tool. Use desktop input only when
 browser commands cannot perform the interaction. Use normal UI for access checks;
 ask for help if you cannot continue within the site's access controls.
-
-After each site action in the workflow, use `browser-receipt record` to
-record the verified outcome, blocker, and recovery. Use `--scope` for a
-`browser-task` ID, or `--route` otherwise. Use non-sensitive site and action
-aliases and report only observed challenges and retries; leave unknowns unknown.
 
 ## Shared browser
 

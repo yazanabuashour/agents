@@ -12,7 +12,6 @@ import urllib.request
 
 
 ROOT = Path(__file__).resolve().parent.parent
-RECEIPT = ROOT / "bin/browser-receipt"
 TASK = ROOT / "bin/browser-task"
 
 
@@ -20,43 +19,6 @@ def run(*args, expected=0, **kwargs):
     result = subprocess.run(args, capture_output=True, text=True, timeout=20, **kwargs)
     assert result.returncode == expected, (args, result.returncode, result.stdout, result.stderr)
     return result
-
-
-def receipts():
-    scope = "bt-" + "1" * 32
-    other = "bt-" + "2" * 32
-    args = (RECEIPT, "record", "--action", "verify", "--intent", "read", "--outcome", "complete")
-    first = run(*args, "--site", "fixture-a", "--scope", scope, "--challenges", "0").stdout
-    second = run(*args, "--site", "fixture-b", "--route", "public").stdout
-    run(*args, "--site", "https://example.invalid/private?key=dummy", "--route", "public", expected=2)
-    verified = f"browser-cleanup/v1 id={scope} cleanup=verified"
-    messages = [
-        {"role": "assistant", "content": [{"type": "toolCall", "id": "start", "name": "bash",
-                                           "arguments": {"command": "browser-task start"}}]},
-        {"role": "toolResult", "toolName": "bash", "toolCallId": "start", "content": [
-            {"type": "text", "text": f"browser-route/v1 id={scope} route=shared"}]},
-        {"role": "assistant", "content": [{"type": "text", "text": verified},
-                                           {"type": "toolCall", "id": "finish", "name": "bash",
-                                            "arguments": {"command": f"browser-task finish {scope}"}}]},
-        {"role": "toolResult", "toolName": "bash", "toolCallId": "finish", "content": [
-            {"type": "text", "text": f"browser-cleanup/v1 id={scope} cleanup=failed"}]},
-        {"role": "toolResult", "toolName": "bash", "toolCallId": "unmatched", "content": [
-            {"type": "text", "text": verified}]},
-    ]
-    raw = "\n".join((first, json.dumps({"output": first}), second, verified,
-                     f"browser-route/v1 id={other} route=shared", "browser-receipt/v1 id=broken",
-                     f"{first.strip()} extra-token",
-                     *(json.dumps({"type": "message", "message": m}) for m in messages)))
-    report = json.loads(run(RECEIPT, "report", "-", input=raw).stdout)
-    assert (report["receipts"], report["malformed"], report["shared_scopes_without_receipts"]) == (2, 2, 0), report
-    assert [(g["route"], g["cleanup"], g["challenges"]) for g in report["groups"]] == [
-        ("shared", "failed", "0"), ("public", "not-applicable", "unknown")], report
-    oversized = subprocess.run(
-        [RECEIPT, "report", "-"], input=b"a" * (64 * 1024 * 1024 + 1), capture_output=True, timeout=10
-    )
-    assert oversized.returncode == 1 and b"-: transcript line exceeds" in oversized.stderr, (
-        oversized.returncode, oversized.stderr
-    )
 
 
 def browser(chromium):
@@ -196,8 +158,6 @@ def browser(chromium):
                 server.server_close()
 
 
-receipts()
-print("Browser receipts: input privacy, lifecycle join, duplicate and missing outcomes passed.")
 chrome = shutil.which("chromium")
 if chrome and all(shutil.which(name) for name in ("node", "agent-browser", "flock")):
     browser(chrome)
