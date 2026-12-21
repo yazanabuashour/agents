@@ -12,7 +12,7 @@
   },
   "devDependencies": {
     "@oxlint/plugins": "1.96.0",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@yazanabuashour/oxlint-config": "https://github.com/yazanabuashour/typescript-lint-policy/archive/030ef0a278a563f5658375bd179ad05b8f1a4972.tar.gz",
     "oxfmt": "0.82.0",
     "oxlint": "1.96.0",
