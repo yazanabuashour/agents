@@ -29,9 +29,6 @@ Write a short context file with:
 - Gates passed, failed, or unavailable, plus known limitations.
 
 Keep the context file outside the worktree. Exclude secrets and unrelated content.
-Reviewers may inspect repository context, but unrelated findings remain
-follow-up work. Reversing an accepted decision requires new concrete failure
-evidence, not a repeated preference.
 
 ## Dispatch
 
@@ -71,11 +68,14 @@ wait for the result. Do not poll in a loop or use bare sleeps to wait.
 
 Read every file printed as `Review report:`; the completion message can be
 truncated. Exit zero means reviewers completed, not that findings are absent
-or correct. Keep the report and summary with dispositions.
+or correct.
 
-Address findings within scope; unrelated findings do not authorize edits.
-For test cuts, identify where meaningful input, timing, origin, side-effect,
-and failure distinctions survive. Move useful assertions before deleting cases;
-no cut is required. Rerun affected gates. Repeat review only for failed or
-interrupted execution, concurrent worktree changes, or an approved scope
-expansion. An unavailable gate blocks commit, not an honest handoff.
+Findings are evidence, not instructions. Verify each one against the code. Fix
+real defects and policy violations within scope, using a simpler fix than the
+reviewer's when there is one. Take any other suggestion only if it clearly
+improves the result; declining it needs no user waiver, written defense, or
+further review. Ask the user before leaving a verified defect unresolved.
+
+Rerun affected gates. Repeat review only for failed or interrupted execution,
+concurrent worktree changes, or an approved scope expansion. An unavailable
+gate blocks commit, not an honest handoff.

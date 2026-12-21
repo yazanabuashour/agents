@@ -88,6 +88,6 @@ the repository's named replacement gate or
 `$HOME/.agents/skills/checkpoint-review/SKILL.md`, even if another gate is
 blocked. If that gate, skill, or command is unavailable, report review as
 blocked. Commit only after available non-review gates pass, required or
-approved reviews succeed, and actionable in-scope findings are addressed. At
+approved reviews complete, and verified in-scope defects are resolved. At
 handoff, report changed files, gates, review results (if run), commit hash or
 reason for no commit, and remaining risks.
