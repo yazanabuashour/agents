@@ -31,8 +31,8 @@ jobs:
         run: |
           bin=$(mktemp -d)
           cd "$bin" || exit 1
-          curl -fsSLo shfmt https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_amd64
-          echo '76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf  shfmt' | sha256sum --check
+          curl -fsSLo shfmt https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64
+          echo 'f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41  shfmt' | sha256sum --check
           chmod +x shfmt
           echo "$bin" >> "$GITHUB_PATH"
       - run: scripts/check
