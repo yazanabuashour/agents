@@ -1,12 +1,12 @@
 ---
 name: checkpoint-review
-description: REQUIRED when checkpoint review is approved or required.
+description: Use when running a checkpoint review on substantive or high-risk changes.
 compatibility: Linux; requires the global checkpoint-review command.
 ---
 
 # Checkpoint review
 
-Use only when the global policy requires or approves review. The main session
+Use when global policy or the user calls for checkpoint review. The main session
 must read this skill for each distinct source checkpoint. The caller owns scope
 and the starting baseline. The command reviews supplied inputs; it does not
 infer authorization from Git status.
@@ -77,5 +77,4 @@ improves the result; declining it needs no user waiver, written defense, or
 further review. Ask the user before leaving a verified defect unresolved.
 
 Rerun affected gates. Repeat review only for failed or interrupted execution,
-concurrent worktree changes, or an approved scope expansion. An unavailable
-gate blocks commit, not an honest handoff.
+concurrent worktree changes, or an approved scope expansion.

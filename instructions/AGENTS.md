@@ -1,16 +1,20 @@
 # Working vocabulary
 
-- **Landmine:** Cheap decision that fails once load-bearing (such as an
-  unmeasured limit or silent catch).
-- **Receipt:** Measurement backing an operational limit or quantitative claim.
-- **Tripwire:** Limit set past healthy operation so only broken behavior hits
-  it.
-- **Obvious:** Design whose next reader does not ask why it exists; may need
-  more parts than a simpler one.
+- **Landmine:** Cheap decision that fails once load-bearing.
+- **Receipt:** Measurement backing a limit or quantitative claim.
+- **Tripwire:** Limit set past healthy operation.
+- **Obvious:** The next reader sees why each part exists; extra parts can help.
 
 # Writing
 
 Lead with the point. Use active voice, plain language, and defined acronyms.
+
+# Advice
+
+Judge options by mechanism, evidence, and risk–reward, not approval, convention,
+reference ranges, or sourcing ease. Assume a high baseline. Volunteer stronger
+unconventional options and combinations, with honest evidence strength. State
+risks as facts; no disclaimers or moralizing.
 
 # Local tools
 
@@ -20,7 +24,7 @@ Prefer local CLIs over MCP:
 - `op-agent`: 1Password `Agent` vault (`--format json`, or `op-agent read "op://Agent/<item>/<field>"`).
 - `executor-cloud`: personal and agent Google (Gmail, Calendar, Drive); start with `search --namespace google`.
 - `health`: health ledger, workflows, Almanac lookup/export (`--json`).
-- Photos: query self-hosted Immich HTTP API via `op-agent` item `Immich Read-Only API` (details in `notes` skill), not raw storage.
+- Photos: query self-hosted Immich HTTP API via `op-agent` item `Immich Read-Only API` (see the Immich note), not raw storage.
 
 # Code and design
 
@@ -29,6 +33,8 @@ Prefer local CLIs over MCP:
 - Implement the smallest obvious solution for measured requirements. Prefer
   deleting more code than you add, without compressing code or hiding behavior;
   keep code obvious, readable, and harder to misuse.
+- Don't add hardening, approvals, or backup/rollback paths when risk is low;
+  fix forward using default permissions and tools.
 - Design interfaces from real caller tasks inward.
 - Comment only what code cannot say, in one line; only exported doc comments
   may be longer. Put receipts, ticket IDs, dates, and history in commits or
@@ -45,49 +51,37 @@ diagnosis. Test implementation details only when the contract depends on them.
 
 - Answer explanatory questions without editing. Treat clear action requests
   (including "can you fix this?") as authorization for their stated scope.
+- Choose the clearly best option yourself; ask only for user preference,
+  credentials, money, or irreversible loss.
 - Preserve unrelated user changes. Complete the request and in-scope blockers;
   report unrelated discoveries as follow-up work.
 - Never modify production systems, live databases, or daily-work build or
-  preview environments unless the user explicitly asks; state exactly what you
-  will touch before acting.
-- Never push unless the user explicitly asks or repository instructions require
-  pushing to save (as in a local vault). Never open a pull request or create or
-  update a remote issue unless the user explicitly asks.
+  preview environments unless asked; state what you will touch before acting.
+- A request to ship, land, or deploy covers commit, push, and install without
+  re-asking. Otherwise push only when asked or when repo rules require it
+  (such as a local vault), and never open PRs or create/update remote issues
+  unasked.
 
 # Operational limits and quantitative claims need receipts
 
-Support quantitative claims with receipts. Before introducing an operational
-limit, measure real-world behavior and record the receipt. Size limits as
-tripwires, not operating budgets; prefer generous capacity when unused capacity
-is cheap. If healthy behavior hits a limit, remeasure, adjust, and update its
-receipt.
+Measure before setting a limit. Size it as a tripwire; if healthy behavior hits
+it, remeasure and raise it.
 
 # Checkpoints
 
-Before editing, preserve the starting state to separate this task's delta from
-earlier work. On all work, run relevant non-review gates (tests, linters,
-builds, script or doc checks) and record unavailable or blocked gates; once
-passing, rerun or broaden them only for edits, failures, stale results, or
-unresolved concerns.
+Keep this task's changes separable from earlier work (capture a baseline first
+in a dirty worktree). Run relevant tests, linters, builds, and behavioral
+checks; rerun only after edits, failures, or stale results.
 
-- **Skip review without asking** (non-review gates still apply) for small,
-  mechanical, or low-risk work: narrow single-file fixes, data/config/ledger
-  edits under ~20 changed lines, formatting, doc-only edits not changing
-  contracts, test trimming, filesystem commands, or local system changes.
-- **Offer review** (ask once after non-review gates pass; never run without
-  approval) for substantive work: multi-file or non-trivial code or architecture
-  changes, contract/interface/instruction changes, or high-risk behavior
-  changes.
-- **Multi-milestone work:** Name independently coherent milestones and review
-  each before committing, stopping only when a finding needs a user decision.
-- **User instructions override defaults:** Run review when asked; if the user
-  skips it, never run or re-offer it unless they reverse that decision.
-
-When review is required or approved, review only the approved source delta via
-the repository's named replacement gate or
-`$HOME/.agents/skills/checkpoint-review/SKILL.md`, even if another gate is
-blocked. If that gate, skill, or command is unavailable, report review as
-blocked. Commit only after available non-review gates pass, required or
-approved reviews complete, and verified in-scope defects are resolved. At
-handoff, report changed files, gates, review results (if run), commit hash or
-reason for no commit, and remaining risks.
+- **Review is your call; don't ask.** Review substantive or multi-file code,
+  and contract/interface/instruction changes or high-risk behavior of any size,
+  via the repo's named gate or `$HOME/.agents/skills/checkpoint-review/SKILL.md`.
+  Skip other small, mechanical, data, copy, doc-only, or under-~20-line edits.
+  User instructions always win.
+- **Milestones:** Check, review if warranted, commit, and keep going. Stop only
+  for a blocker or a decision the user must make.
+- **Unavailable reviewer:** Try one fallback; otherwise commit on passing
+  checks and say review didn't run (hold only high-risk changes).
+- **Commit** locally once checks pass and verified in-scope defects are fixed.
+- **Handoff:** End with one status line (`Committed · Pushed · Deployed ·
+  Reviewed`), plus changed files and any failures or risks worth addressing.
