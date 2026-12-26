@@ -10,8 +10,7 @@ Run `git -C ~/notes pull --no-rebase --ff-only`, then read
 data to the command that opens it and the document that explains it.
 
 - Pick every source that fits the question, and open its linked document before
-  querying it. "My history" means past work across all agents and projects, not
-  only this one. "My data" means records about the user.
+  querying it.
 - Search before asking the user for something these sources may hold.
 - A past conversation shows what was said then. Check decisions and current
   state against notes, the repository, or the live source.
