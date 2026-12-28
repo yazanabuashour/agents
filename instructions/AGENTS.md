@@ -36,6 +36,8 @@ Prefer local CLIs over MCP:
 - Don't add hardening, approvals, or backup/rollback paths when risk is low;
   fix forward using default permissions and tools.
 - Design interfaces from real caller tasks inward.
+- Start new projects in Rust, or TypeScript for web, unless another language is
+  significantly better; copy tooling from the closest `~/repo` sibling.
 - Comment only what code cannot say, in one line; only exported doc comments
   may be longer. Put receipts, ticket IDs, dates, and history in commits or
   pull requests, not code.
