@@ -155,8 +155,8 @@ review_dir="$(dirname "$summary")"
 for args_file in "$output_dir"/args.*.bin; do
   effort="$(get_arg_value "$args_file" --effort)"
   prompt="$(get_arg_value "$args_file" --)"
-  [[ $effort == high || $effort == medium ]]
-  cmp "$args_file" <(printf '%s\0' --print --no-session-persistence --disable-slash-commands \
+  [[ $effort == high ]] && name=checkpoint-review:correctness || name=checkpoint-review:simplification
+  cmp "$args_file" <(printf '%s\0' --print --name "$name" --disable-slash-commands \
     --model opus --effort "$effort" --tools Read,Glob,Grep --permission-mode dontAsk \
     --strict-mcp-config --add-dir "$review_dir" -- "$prompt")
   [[ $prompt == *"$review_dir/approved.patch"* && $prompt == *"$review_dir/task-context.md"* && $prompt == *"$review_dir/files.txt"* ]]

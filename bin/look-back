@@ -1,0 +1,8 @@
+#!/usr/bin/env sh
+set -eu
+
+root=$(dirname -- "$(dirname -- "$(readlink -f -- "$0")")")
+if [ -f "$root/lib/agents/look-back.ts" ]; then
+  exec node "$root/lib/agents/look-back.ts" "$@"
+fi
+exec node "$root/src/look-back.ts" "$@"

@@ -55,6 +55,8 @@ scripts/check
 - `bin/browser-task`: keep each task's tabs in the shared browser separate, close them afterward,
   and hand the browser to a person.
   Requires Linux, Node 24+, `XDG_RUNTIME_DIR`, and the configured agent-browser CLI.
+- `bin/look-back`: compares recent tool use, failures, Claude spend, and the
+  user's own messages with the period before. Requires Node 24+ and ripgrep.
 
 ## License
 
