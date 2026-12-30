@@ -58,4 +58,4 @@ scripts/check
 
 ## License
 
-[MIT](LICENSE). Upstream skill licenses remain in their respective directories.
+[MIT](LICENSE).

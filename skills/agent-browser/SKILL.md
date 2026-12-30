@@ -6,11 +6,6 @@ compatibility: Requires browser-task and the stock agent-browser CLI. Shared tas
 
 # agent-browser
 
-Discovery guidance adapted from [Vercel's agent-browser](https://github.com/vercel-labs/agent-browser),
-Copyright 2025 Vercel Inc., under [Apache-2.0](LICENSE). Modified to trim upstream
-instructions and add personal browser ownership and authentication policy;
-provenance is recorded in [SOURCE.json](SOURCE.json).
-
 ## Load only the guidance needed
 
 Before browser interaction, load `agent-browser skills get core` once per
