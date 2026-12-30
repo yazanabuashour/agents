@@ -14,10 +14,6 @@ export function isNumber(value: JsonValue | undefined): value is number {
   return typeof value === "number"
 }
 
-export function isBoolean(value: JsonValue | undefined): value is boolean {
-  return typeof value === "boolean"
-}
-
 export function isJsonObject(
   value: JsonValue | undefined,
 ): value is JsonObject {
@@ -33,22 +29,6 @@ export function parseJson(text: string): JsonValue {
   return JSON.parse(text) as JsonValue
 }
 
-export function tryParseJsonObject(text: string): JsonObject | undefined {
-  try {
-    const parsed = parseJson(text)
-
-    return isJsonObject(parsed) ? parsed : undefined
-  } catch {
-    return undefined
-  }
-}
-
 export function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
-}
-
-export function errorCode(cause: unknown): string | undefined {
-  if (!(cause instanceof Error) || !("code" in cause)) return undefined
-
-  return isString(cause.code) ? cause.code : undefined
 }
