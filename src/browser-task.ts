@@ -344,9 +344,7 @@ async function takeover(id: string | undefined): Promise<number> {
     throw new Error(`Tailscale does not serve ${TAKEOVER_BACKEND}`)
   }
 
-  console.log(
-    `https://${host}/vnc.html?autoconnect=true&reconnect=true&resize=scale`,
-  )
+  console.log(`https://${host}/`)
 
   return 0
 }
