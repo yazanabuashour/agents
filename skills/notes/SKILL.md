@@ -11,7 +11,6 @@ description: Use when reading or writing durable knowledge, or advising on the u
   [technical-writing](../technical-writing/SKILL.md) and apply its prose guidance,
   not documentation-only rules. Skip this for reads and verbatim captures.
 - Preserve existing IDs, links, source evidence, and meaningful dates.
-- Verify the saved content and report its local path; pushing to the local vault
-  updates `authority/main` immediately, which is separate from external
-  publication.
+- Verify the saved content and report its local path. `notes:save` pushes to a
+  private repository; that is not external publication.
 - If `~/notes` is unavailable, report the blocker and any unsaved context.
