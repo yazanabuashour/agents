@@ -25,6 +25,11 @@ Rank what was used in both windows above what is new. For each candidate, weigh
 what it gives the user against its code, upkeep, failures, and spend. Removing
 it and leaving it alone are both good answers.
 
+Ask two questions that the numbers do not answer:
+
+- What exists only to support something already removed?
+- Which rules or limits blocked good work, or never caught anything?
+
 ## Check that it worked
 
 Do this for every change justified by a number:
