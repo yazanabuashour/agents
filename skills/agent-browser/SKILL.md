@@ -20,6 +20,7 @@ and load it with `agent-browser skills get <name>`.
 
 - **Public read:** use search, fetch, or a documented feed or API if it can verify the result.
 - **Rendered or signed-in work:** use the shared browser. It carries the user's sign-ins, including on public pages.
+- **Amazon prices:** use keepa.com, not amazon.com. Search by name at `https://keepa.com/#!search/1-<words>` or open `https://keepa.com/#!product/1-<ASIN>`.
 - **Clean or test work:** use a fresh `--session` and an empty JSON file via `--config` on every command. This launches a separate temporary browser, which protected sites may block.
 
 Read saved screenshots with your image-reading tool.

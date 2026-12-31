@@ -24,6 +24,10 @@ Prefer local CLIs over MCP:
 - `op-agent`: 1Password `Agent` vault (`--format json`, or `op-agent read "op://Agent/<item>/<field>"`).
 - `executor-cloud`: personal and agent Google (Gmail, Calendar, Drive); start with `search --namespace google`.
 - `health`: health ledger, workflows, Almanac lookup/export (`--json`).
+- `agent-browser` (load its skill): Chrome signed in as the user. Use it for live
+  prices, stock, forums, and social posts, and whenever a fetch is blocked or
+  incomplete. Check here before telling the user you couldn't check something or
+  asking them to. For papers and government data, try an API first.
 - Photos: query self-hosted Immich HTTP API via `op-agent` item `Immich Read-Only API` (see the Immich note), not raw storage.
 
 # Code and design
