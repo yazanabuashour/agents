@@ -68,10 +68,6 @@ diagnosis. Test implementation details only when the contract depends on them.
   report unrelated discoveries as follow-up work.
 - Never modify production systems, live databases, or daily-work build or
   preview environments unless asked; state what you will touch before acting.
-- In the user's own repositories, a requested change includes commit and push
-  once checks pass, even where a push deploys production. Install or run a
-  separate deploy only when asked to ship, land, or deploy, which covers every
-  step. Never open PRs or create/update remote issues unasked.
 
 # Operational limits and quantitative claims need receipts
 
@@ -93,6 +89,7 @@ checks; rerun only after edits, failures, or stale results.
   for a blocker or a decision the user must make.
 - **Unavailable reviewer:** Try one fallback; otherwise commit on passing
   checks and say review didn't run (hold only high-risk changes).
-- **Commit** once checks pass and verified in-scope defects are fixed.
+- **Commit** once checks pass and verified in-scope defects are fixed. If the
+  user owns the repository, push too, even if that deploys production.
 - **Handoff:** End with one status line (`Committed · Pushed · Deployed ·
   Reviewed`), plus changed files and any failures or risks worth addressing.
