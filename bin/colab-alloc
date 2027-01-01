@@ -30,9 +30,11 @@ USER_PROJECT_PATH = Path.home() / ".config/colab-cli/user-project"
 TRAINING_EPILOG = """Training workflow and safety:
   - Check balance and active VMs with `colab usage` and `colab sessions`.
   - Use `colab run` only for short disposable jobs (disconnects wipe the VM; SIGTERM leaks it).
-  - Stage small code via `tar -cf - ... | colab ssh -s <name> -- 'tar -xf - -C /content'`.
-  - Stage multi-GB shards and checkpoints via expiring presigned URLs + `curl`
-    (never `colab upload` for GBs, never `rclone` on Colab VMs, never put permanent keys in `--env`).
+  - Stage code and inputs via SSH (`tar -cf - ... | colab ssh -s <name> -- 'tar -xf - -C /content'`,
+    or `colab ssh -s <name> -- 'cat > /content/shard.tar.zst' < shard.tar.zst`).
+  - Stage outputs and checkpoints with `colab-stage put-url <name>` + VM `curl -fSL -X PUT --upload-file <path> -- "$url"`
+    (7-day single-file Drive URL, zero credentials on the VM, survives disconnect; retrieve via `colab-stage get`).
+    Never use `colab upload` for GBs, never run `rclone` on Colab VMs, never put static keys in `--env`.
   - Run training inside the kernel call via `colab exec -s <name> --timeout 0 -f launcher.py`
     (default 30s silence timeout kills quiet jobs; `nohup` triggers idle reclaim) and call
     `google.colab.runtime.unassign()` in `finally:` so the VM self-releases even if the client dies.

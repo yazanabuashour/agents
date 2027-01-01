@@ -60,6 +60,10 @@ scripts/check
 - `bin/colab-alloc`: allocates a Colab GPU via the Public API (`colaboratory.googleapis.com`)
   with fallback pools and registers it in `google-colab-cli`. Requires `google-colab-cli`
   and a configured GCP project number (`COLAB_USER_PROJECT` or `~/.config/colab-cli/user-project`).
+- `bin/colab-stage`: mints pre-authenticated Google Drive resumable PUT URLs for Colab VMs
+  (zero credentials on the VM) and lists, downloads, or removes staged artifacts in `colab-staging/`.
+  Requires `google-colab-cli`, `drive.googleapis.com` enabled on the configured GCP project, and
+  `COLAB_USER_PROJECT` or `~/.config/colab-cli/user-project`.
 
 ## License
 

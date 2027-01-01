@@ -28,7 +28,7 @@ Prefer local CLIs over MCP:
   prices, stock, forums, and social posts, and whenever a fetch is blocked or
   incomplete. Check here before telling the user you couldn't check something or
   asking them to. For papers and government data, try an API first.
-- `colab` / `colab-alloc`: NVIDIA GPUs on Google Colab. Allocate with
+- `colab` / `colab-alloc` / `colab-stage`: NVIDIA GPUs on Google Colab. Allocate with
   `colab-alloc -s <unique> --gpu A100,G4,L4`, not `colab new`; stop with
   `colab stop -s <name>`, never `--all`. Read `colab-alloc --help` before training.
 - Photos: query self-hosted Immich HTTP API via `op-agent` item `Immich Read-Only API` (see the Immich note), not raw storage.
