@@ -69,9 +69,9 @@ diagnosis. Test implementation details only when the contract depends on them.
 - Never modify production systems, live databases, or daily-work build or
   preview environments unless asked; state what you will touch before acting.
 - In the user's own repositories, a requested change includes commit and push
-  once checks pass. Install, deploy, or push where that deploys production only
-  when asked to ship, land, or deploy, which covers every step; otherwise ask
-  once. Never open PRs or create/update remote issues unasked.
+  once checks pass, even where a push deploys production. Install or run a
+  separate deploy only when asked to ship, land, or deploy, which covers every
+  step. Never open PRs or create/update remote issues unasked.
 
 # Operational limits and quantitative claims need receipts
 
