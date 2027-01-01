@@ -57,6 +57,9 @@ scripts/check
   Requires Linux, Node 24+, `XDG_RUNTIME_DIR`, and the configured agent-browser CLI.
 - `bin/look-back`: compares recent tool use, failures, Claude spend, and the
   user's own messages with the period before. Requires Node 24+ and ripgrep.
+- `bin/colab-alloc`: allocates a Colab GPU via the Public API (`colaboratory.googleapis.com`)
+  with fallback pools and registers it in `google-colab-cli`. Requires `google-colab-cli`
+  and a configured GCP project number (`COLAB_USER_PROJECT` or `~/.config/colab-cli/user-project`).
 
 ## License
 

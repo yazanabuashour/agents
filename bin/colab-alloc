@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Allocate a Google Colab GPU runtime via the Public API and register it in colab-cli."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import sys
+import time
+import uuid
+
+try:
+    from colab_cli.auth import AuthProvider, get_credentials
+    from colab_cli.client import Client, Prod
+    from colab_cli.state import SessionState, StateStore
+except ImportError:
+    colab_bin = shutil.which("colab")
+    if colab_bin:
+        venv_dir = Path(colab_bin).resolve().parent.parent
+        venv_python = venv_dir / "bin/python"
+        if venv_python.is_file() and Path(sys.prefix).resolve() != venv_dir.resolve():
+            os.execv(str(venv_python), [str(venv_python), *sys.argv])
+    raise SystemExit("error: google-colab-cli is not installed (run: uv tool install google-colab-cli)")
+
+API_BASE = "https://colaboratory.googleapis.com/v1beta"
+USER_PROJECT_PATH = Path.home() / ".config/colab-cli/user-project"
+
+TRAINING_EPILOG = """Training workflow and safety:
+  - Check balance and active VMs with `colab usage` and `colab sessions`.
+  - Use `colab run` only for short disposable jobs (disconnects wipe the VM; SIGTERM leaks it).
+  - Stage small code via `tar -cf - ... | colab ssh -s <name> -- 'tar -xf - -C /content'`.
+  - Stage multi-GB shards and checkpoints via expiring presigned URLs + `curl`
+    (never `colab upload` for GBs, never `rclone` on Colab VMs, never put permanent keys in `--env`).
+  - Run training inside the kernel call via `colab exec -s <name> --timeout 0 -f launcher.py`
+    (default 30s silence timeout kills quiet jobs; `nohup` triggers idle reclaim) and call
+    `google.colab.runtime.unassign()` in `finally:` so the VM self-releases even if the client dies.
+  - Monitor busy kernels with `colab ssh -s <name> -- tail ...` (a second `colab exec` can block).
+  - Always stop by name (`colab stop -s <name>`); never use `colab stop --all` or per-agent `--config`.
+"""
+
+
+def resolve_user_project(cli_value: str | None) -> str:
+    if cli_value and cli_value.strip():
+        return cli_value.strip()
+    env_value = os.environ.get("COLAB_USER_PROJECT", "").strip()
+    if env_value:
+        return env_value
+    if USER_PROJECT_PATH.is_file():
+        for line in USER_PROJECT_PATH.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped and not stripped.startswith("#"):
+                return stripped
+    raise SystemExit(
+        f"error: set --project, COLAB_USER_PROJECT, or write your GCP project number to {USER_PROJECT_PATH}"
+    )
+
+
+def api_request(session, user_project: str, method: str, path: str, **kwargs) -> dict:
+    headers = {"X-Goog-User-Project": user_project}
+    response = session.request(
+        method, f"{API_BASE}/{path.lstrip('/')}", headers=headers, timeout=60, **kwargs
+    )
+    content_type = response.headers.get("content-type", "")
+    body = response.json() if "json" in content_type else {"raw": response.text[:400]}
+    if not response.ok:
+        err = body.get("error", {}) if isinstance(body, dict) else {}
+        msg = err.get("message") or json.dumps(body)[:400]
+        raise RuntimeError(f"HTTP {response.status_code} {err.get('status', '')}: {msg}".strip())
+    return body
+
+
+def delete_runtime(session, user_project: str, runtime_id: str) -> None:
+    try:
+        api_request(
+            session,
+            user_project,
+            "DELETE",
+            f"runtimes/{runtime_id}",
+            params={"allowMissing": "true"},
+        )
+    except Exception as exc:
+        print(
+            f"[colab-alloc] warning: cleanup DELETE runtimes/{runtime_id} failed ({exc}); "
+            "run 'colab sessions' to verify no orphan remains",
+            file=sys.stderr,
+        )
+
+
+def pick_spec(specs: list[dict], accel: str, high_mem: bool) -> dict | None:
+    matches = [
+        s["key"]
+        for s in specs
+        if s.get("eligible")
+        and s.get("key", {}).get("variant") == "VARIANT_GPU"
+        and s.get("key", {}).get("accelerator") == accel
+    ]
+    if not matches:
+        return None
+    preferred = "SHAPE_HIGHMEM" if high_mem else "SHAPE_STANDARD"
+    for key in matches:
+        if key.get("shape") == preferred:
+            return key
+    return matches[0]
+
+
+def validate_session_name(name: str) -> str:
+    if not name or "/" in name or "\\" in name or ".." in name or any(c.isspace() for c in name):
+        raise SystemExit(f"error: invalid session name: {name!r}")
+    return name
+
+
+def allocate_one(
+    session, client, store, user_project: str, spec: dict, session_name: str, wait_sec: int
+) -> dict | None:
+    runtime_id = f"r-{uuid.uuid4().hex[:12]}"
+    accel = spec["accelerator"]
+    t0 = time.perf_counter()
+    registered = False
+    try:
+        op = api_request(
+            session,
+            user_project,
+            "POST",
+            "runtimes",
+            params={"runtimeId": runtime_id, "requestId": str(uuid.uuid4())},
+            json={"runtimeSpec": spec},
+        )
+        while not op.get("done"):
+            if time.perf_counter() - t0 > wait_sec:
+                print(
+                    f"[colab-alloc] {accel}: TIMEOUT after {round(time.perf_counter() - t0, 2)}s",
+                    file=sys.stderr,
+                )
+                delete_runtime(session, user_project, runtime_id)
+                return None
+            t_wait = time.perf_counter()
+            op = api_request(
+                session, user_project, "GET", f"{op['name']}:wait", params={"timeout": "30s"}
+            )
+            if not op.get("done") and (time.perf_counter() - t_wait) < 5:
+                time.sleep(5)
+
+        if "error" in op:
+            err = op["error"]
+            reasons = [d.get("reason") for d in err.get("details", []) if d.get("reason")]
+            if "NO_RUNTIMES" in reasons:
+                print(
+                    f"[colab-alloc] {accel}: NO_RUNTIMES after {round(time.perf_counter() - t0, 2)}s",
+                    file=sys.stderr,
+                )
+                delete_runtime(session, user_project, runtime_id)
+                return None
+            raise RuntimeError(err.get("message") or json.dumps(err)[:400])
+
+        runtime = api_request(session, user_project, "GET", f"runtimes/{runtime_id}")
+        url = runtime.get("connectionInfo", {}).get("url", "").rstrip("/")
+        if not url:
+            raise RuntimeError("runtime created without connectionInfo.url")
+
+        # Match against tunnel assignments so stock colab exec/ssh/stop work by session name.
+        for _ in range(6):
+            for assignment in client.list_assignments():
+                proxy = assignment.runtime_proxy_info
+                if proxy and proxy.url.rstrip("/") == url:
+                    store.add(
+                        SessionState(
+                            name=session_name,
+                            token=proxy.token,
+                            url=proxy.url,
+                            endpoint=assignment.endpoint,
+                            token_expires_at=proxy.expires_at(),
+                            variant="GPU",
+                            accelerator=assignment.accelerator.value,
+                            machine_shape=assignment.machine_shape.name,
+                        )
+                    )
+                    registered = True
+                    return {
+                        "session": session_name,
+                        "accelerator": assignment.accelerator.value,
+                        "shape": assignment.machine_shape.name,
+                        "endpoint": assignment.endpoint,
+                        "runtime": runtime.get("name", f"runtimes/{runtime_id}"),
+                        "alloc_sec": round(time.perf_counter() - t0, 2),
+                    }
+            time.sleep(2)
+        raise RuntimeError("runtime started, but did not appear in colab-cli assignments")
+    except BaseException:
+        if not registered:
+            delete_runtime(session, user_project, runtime_id)
+        raise
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Allocate a Colab GPU via the Public API and register it in colab-cli.",
+        epilog=TRAINING_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--gpu", help="GPU accelerator or comma-separated fallback list (e.g. A100,G4,L4)"
+    )
+    parser.add_argument("-s", "--session", help="Unique colab-cli session name (required with --gpu)")
+    parser.add_argument("--high-mem", action="store_true", help="Prefer high-RAM shape when eligible")
+    parser.add_argument(
+        "--project", help=f"GCP project number/ID (default: $COLAB_USER_PROJECT or {USER_PROJECT_PATH})"
+    )
+    parser.add_argument(
+        "--timeout", type=int, default=180, help="Per-GPU allocation wait limit in seconds (default: 180)"
+    )
+    parser.add_argument("--specs", action="store_true", help="List eligible runtime specs and exit")
+    args = parser.parse_args()
+
+    if not args.specs and not args.gpu:
+        parser.error("pass --gpu <ACCEL[,ACCEL...]> -s <unique> or --specs")
+    if args.gpu and not args.session:
+        parser.error("-s/--session is required with --gpu")
+
+    def handle_sigterm(_signum, _frame):
+        raise KeyboardInterrupt("terminated by signal")
+
+    signal.signal(signal.SIGTERM, handle_sigterm)
+
+    user_project = resolve_user_project(args.project)
+    session = get_credentials("", provider=AuthProvider.OAUTH2)
+    specs = api_request(session, user_project, "GET", "runtimespecs").get("runtimeSpecs", [])
+
+    if args.specs:
+        for spec in specs:
+            if spec.get("eligible"):
+                key = spec["key"]
+                print(f"{key['variant']}\t{key['accelerator']}\t{key['shape']}")
+        return 0
+
+    candidates = []
+    for raw in args.gpu.split(","):
+        accel = raw.strip().upper()
+        if accel and accel not in candidates:
+            candidates.append(accel)
+    if not candidates:
+        parser.error("--gpu must name at least one accelerator")
+
+    session_name = validate_session_name(args.session)
+    store = StateStore()
+    if store.get(session_name) is not None:
+        raise SystemExit(
+            f"error: session {session_name!r} already exists in colab-cli; "
+            "pick a unique name or run 'colab sessions'"
+        )
+
+    client = Client(Prod, session, use_public_api=False)
+    saw_unavailable = False
+    for accel in candidates:
+        spec = pick_spec(specs, accel, args.high_mem)
+        if spec is None:
+            print(f"[colab-alloc] {accel}: not eligible on this account; skipping", file=sys.stderr)
+            continue
+        print(
+            f"[colab-alloc] requesting {accel} ({spec['shape']}) as {session_name!r}...",
+            file=sys.stderr,
+        )
+        info = allocate_one(session, client, store, user_project, spec, session_name, args.timeout)
+        if info:
+            print(json.dumps(info))
+            return 0
+        saw_unavailable = True
+
+    if saw_unavailable:
+        print("[colab-alloc] no requested GPU pool had free capacity", file=sys.stderr)
+        return 3
+    raise SystemExit("error: none of the requested GPUs are eligible on this account")
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except RuntimeError as exc:
+        raise SystemExit(f"error: {exc}")
